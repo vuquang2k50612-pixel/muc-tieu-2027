@@ -1,14 +1,17 @@
 <!DOCTYPE html>
-<html lang="vi" data-theme="dark">
+<html lang="vi" data-theme="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#4f46e5" />
+  <meta name="theme-color" content="#F7F6F2" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="Mục Tiêu 2027" />
-  <title>GoalOS 2027+ — Quản Lý Mục Tiêu & Tài Chính</title>
+  <title>Mục Tiêu 2027 — Sổ Kế Hoạch & Tài Chính Cá Nhân</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;1,6..72,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
@@ -20,143 +23,167 @@
     <!-- SIDEBAR (Desktop) -->
     <aside class="sidebar">
       <div class="brand-box">
-        <img src="./icon.svg" alt="GoalOS" class="brand-logo" />
-        <div>
-          <h1 class="brand-title">GoalOS <span id="brandYearBadge">2027</span></h1>
-          <p class="brand-sub">Hệ thống quản lý mục tiêu 100+ năm</p>
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9"/>
+            <circle cx="12" cy="12" r="4.5"/>
+            <circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/>
+          </svg>
+        </div>
+        <div class="brand-copy">
+          <div class="brand-title">Sổ Mục Tiêu <span id="brandYearBadge">2027</span></div>
+          <div class="brand-sub">Kế hoạch 100 năm</div>
         </div>
       </div>
 
-      <!-- YEAR SELECTOR (2025 -> 2130+) -->
-      <div class="year-selector-card">
-        <div class="year-label-row">
-          <span class="mini-label">NĂM QUẢN LÝ (100+ NĂM)</span>
-          <button type="button" class="chip-btn" id="btnJumpCurrentYear" title="Quay về năm hiện tại">Năm nay</button>
+      <!-- YEAR & DATE CONTROLS -->
+      <div class="sidebar-group">
+        <div class="group-header">
+          <span class="micro-label">Năm theo dõi</span>
+          <button type="button" class="text-link-btn" id="btnJumpCurrentYear">Năm nay</button>
         </div>
-        <div class="year-controls">
-          <button type="button" class="icon-btn" id="btnPrevYear" aria-label="Năm trước">◀</button>
-          <select id="selectYear" class="year-select" aria-label="Chọn năm quản lý"></select>
-          <button type="button" class="icon-btn" id="btnNextYear" aria-label="Năm tiếp theo">▶</button>
+        <div class="year-stepper">
+          <button type="button" class="step-btn" id="btnPrevYear" aria-label="Năm trước">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+          </button>
+          <select id="selectYear" class="year-select" aria-label="Chọn năm"></select>
+          <button type="button" class="step-btn" id="btnNextYear" aria-label="Năm sau">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+          </button>
         </div>
         <div class="custom-year-row">
-          <input type="number" id="inputCustomYear" min="2020" max="2200" placeholder="Nhập năm (VD: 2085)..." class="input-sm" />
-          <button type="button" class="btn-ghost-sm" id="btnGoCustomYear">Đi tới</button>
+          <input type="number" id="inputCustomYear" min="2020" max="2300" placeholder="Nhảy tới năm (VD: 2050)" class="input-compact" />
+          <button type="button" class="btn-subtle-sm" id="btnGoCustomYear">Mở</button>
         </div>
       </div>
 
-      <!-- ACTIVE DATE PICKER -->
-      <div class="date-context-card">
-        <div class="year-label-row">
-          <span class="mini-label">NGÀY ĐANG XEM / TÍNH CỘNG DỒN</span>
-          <button type="button" class="chip-btn accent" id="btnResetToday">Hôm nay</button>
+      <div class="sidebar-group">
+        <div class="group-header">
+          <span class="micro-label">Ngày đang xem</span>
+          <button type="button" class="text-link-btn" id="btnResetToday">Hôm nay</button>
         </div>
-        <input type="date" id="inputActiveDate" class="date-input-main" />
+        <input type="date" id="inputActiveDate" class="date-input-sidebar" />
         <div class="active-date-human" id="labelActiveDateHuman">--</div>
       </div>
 
       <!-- NAVIGATION -->
       <nav class="side-nav" id="sideNav">
         <button type="button" class="nav-item active" data-tab="dashboard">
-          <span class="nav-icon">⚡</span>
-          <span class="nav-text">Tổng quan Hôm nay</span>
-          <span class="nav-badge" id="badgeDashboard">0</span>
+          <span class="nav-svg">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          </span>
+          <span class="nav-text">Hôm nay</span>
+          <span class="nav-badge" id="badgeDashboard"></span>
         </button>
         <button type="button" class="nav-item" data-tab="fund">
-          <span class="nav-icon">💰</span>
+          <span class="nav-svg">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></svg>
+          </span>
           <span class="nav-text">Quỹ dự phòng</span>
           <span class="nav-badge warn" id="badgeFund"></span>
         </button>
         <button type="button" class="nav-item" data-tab="work">
-          <span class="nav-icon">📋</span>
+          <span class="nav-svg">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="m9 12 2 2 4-4"/></svg>
+          </span>
           <span class="nav-text">Công việc & Học vấn</span>
-          <span class="nav-badge" id="badgeWork">0</span>
+          <span class="nav-badge" id="badgeWork"></span>
         </button>
         <button type="button" class="nav-item" data-tab="books">
-          <span class="nav-icon">📚</span>
-          <span class="nav-text">Quản lý Đọc sách</span>
-          <span class="nav-badge" id="badgeBooks">0</span>
+          <span class="nav-svg">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+          </span>
+          <span class="nav-text">Đọc sách</span>
+          <span class="nav-badge" id="badgeBooks"></span>
         </button>
         <button type="button" class="nav-item" data-tab="other">
-          <span class="nav-icon">🎯</span>
-          <span class="nav-text">Các mục tiêu khác</span>
-          <span class="nav-badge" id="badgeOther">0</span>
+          <span class="nav-svg">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>
+          </span>
+          <span class="nav-text">Mục tiêu khác</span>
+          <span class="nav-badge" id="badgeOther"></span>
         </button>
       </nav>
 
-      <!-- DESKTOP & SYNC ACTIONS -->
+      <!-- SIDEBAR FOOTER -->
       <div class="sidebar-footer">
-        <button type="button" class="btn-sync-full" id="btnOpenSyncModal">
+        <button type="button" class="sync-strip-btn" id="btnOpenSyncModal">
           <span class="sync-dot" id="syncDotSidebar"></span>
-          <span id="syncTextSidebar">Liên kết Điện thoại & Cloud</span>
+          <span id="syncTextSidebar">Đồng bộ & Điện thoại</span>
         </button>
-        <div class="footer-row">
-          <button type="button" class="btn-util" id="btnDesktopShortcut" title="Đưa biểu tượng ra Màn hình chính">🖥️ Ra Màn hình chính</button>
-          <button type="button" class="btn-util" id="btnToggleTheme" title="Đổi giao diện Sáng / Tối">🌗 Giao diện</button>
+        <div class="footer-actions">
+          <button type="button" class="footer-icon-btn" id="btnDesktopShortcut" title="Đưa ra màn hình chính">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>
+            <span>Màn hình chính</span>
+          </button>
+          <button type="button" class="footer-icon-btn" id="btnToggleTheme" title="Đổi giao diện Sáng / Tối">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+            <span>Giao diện</span>
+          </button>
         </div>
       </div>
     </aside>
 
-    <!-- MAIN CONTENT -->
+    <!-- MAIN AREA -->
     <div class="main-area">
-      <!-- MOBILE / COMPACT TOPBAR -->
       <header class="topbar">
         <div class="topbar-left">
-          <img src="./icon.svg" alt="Logo" class="mobile-logo" />
-          <div class="mobile-year-wrap">
-            <select id="selectYearMobile" class="mobile-year-select" aria-label="Chọn năm"></select>
-            <input type="date" id="inputActiveDateMobile" class="mobile-date-input" aria-label="Ngày đang xem" />
+          <div class="mobile-controls">
+            <select id="selectYearMobile" class="mobile-select" aria-label="Chọn năm"></select>
+            <input type="date" id="inputActiveDateMobile" class="mobile-date" aria-label="Ngày đang xem" />
           </div>
-          <div class="desktop-page-heading">
-            <h2 id="pageTitle">Tổng quan Hôm nay</h2>
-            <p id="pageSubtitle">Theo dõi mọi việc cần hoàn thành & khoản tiền cộng dồn trong ngày</p>
+          <div class="desktop-heading">
+            <h2 id="pageTitle">Hôm nay</h2>
+            <p id="pageSubtitle"></p>
           </div>
         </div>
 
         <div class="topbar-right">
-          <button type="button" class="pill-sync" id="btnOpenSyncTop">
+          <button type="button" class="status-pill" id="btnOpenSyncTop">
             <span class="sync-dot" id="syncDotTop"></span>
-            <span id="syncLabelTop">Local + Cloud</span>
+            <span id="syncLabelTop">Đang kết nối</span>
           </button>
-          <button type="button" class="btn-install-pwa hidden" id="btnInstallPwa">📲 Cài App</button>
-          <button type="button" class="icon-btn mobile-only" id="btnToggleThemeMobile" aria-label="Đổi giao diện">🌗</button>
+          <button type="button" class="btn-install-top hidden" id="btnInstallPwa">Cài App</button>
+          <button type="button" class="icon-circle-btn mobile-only" id="btnToggleThemeMobile" aria-label="Đổi giao diện">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+          </button>
         </div>
       </header>
 
-      <!-- CONTENT VIEWS -->
       <main class="content-scroll" id="mainContainer"></main>
     </div>
 
-    <!-- BOTTOM NAVIGATION (Mobile Home Screen App Feel) -->
+    <!-- MOBILE BOTTOM TAB BAR -->
     <nav class="bottom-nav" id="bottomNav">
       <button type="button" class="bnav-item active" data-tab="dashboard">
-        <span class="bnav-icon">⚡</span>
-        <span class="bnav-label">Hôm nay</span>
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+        <span>Hôm nay</span>
       </button>
       <button type="button" class="bnav-item" data-tab="fund">
-        <span class="bnav-icon">💰</span>
-        <span class="bnav-label">Quỹ tích lũy</span>
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></svg>
+        <span>Quỹ</span>
       </button>
       <button type="button" class="bnav-item" data-tab="work">
-        <span class="bnav-icon">📋</span>
-        <span class="bnav-label">Việc & Học</span>
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="m9 12 2 2 4-4"/></svg>
+        <span>Việc & Học</span>
       </button>
       <button type="button" class="bnav-item" data-tab="books">
-        <span class="bnav-icon">📚</span>
-        <span class="bnav-label">Đọc sách</span>
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+        <span>Sách</span>
       </button>
       <button type="button" class="bnav-item" data-tab="other">
-        <span class="bnav-icon">🎯</span>
-        <span class="bnav-label">Mục tiêu</span>
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>
+        <span>Mục tiêu</span>
       </button>
     </nav>
   </div>
 
-  <!-- MODAL CONTAINER -->
+  <!-- MODAL / BOTTOM SHEET -->
   <div class="modal-backdrop hidden" id="modalBackdrop">
     <div class="modal-card" id="modalCard" role="dialog" aria-modal="true"></div>
   </div>
 
-  <!-- TOAST NOTIFICATION -->
+  <!-- TOAST -->
   <div class="toast-stack" id="toastStack"></div>
 
   <script src="./qrcode.js"></script>
