@@ -1,0 +1,19 @@
+{
+  "name": "GoalOS 2027+ — Quản Lý Mục Tiêu",
+  "short_name": "Mục Tiêu 2027",
+  "description": "Quản lý Quỹ dự phòng, Công việc, Học vấn, Đọc sách và Mục tiêu 100+ năm có đồng bộ điện thoại",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0f172a",
+  "theme_color": "#4f46e5",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
