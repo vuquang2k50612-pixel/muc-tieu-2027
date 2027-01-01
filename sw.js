@@ -1,15 +1,18 @@
-const CACHE_NAME = 'goalos-2027-v5';
+const CACHE_NAME = 'goalos-2027-v6';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css',
-  './qrcode.js',
-  './app.js',
-  './icon.svg',
-  './icon-192.png',
+  './styles.css?v=6',
+  './qrcode.js?v=6',
+  './app.js?v=6',
+  './icon.svg?v=6',
+  './icon-192.png?v=6',
   './icon-512.png',
-  './apple-touch-icon.png',
-  './manifest.webmanifest'
+  './apple-touch-icon.png?v=6',
+  './assets/cover-dashboard.jpg',
+  './assets/cover-books.jpg',
+  './assets/cover-wealth.jpg',
+  './manifest.webmanifest?v=6'
 ];
 
 self.addEventListener('install', (event) => {
@@ -28,8 +31,11 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
+  // Always hit live network on localhost so local updates appear immediately without stale SW cache
   if (
     event.request.method !== 'GET' ||
+    url.hostname === 'localhost' ||
+    url.hostname === '127.0.0.1' ||
     url.pathname.startsWith('/api/') ||
     url.hostname.includes('firebasedatabase.app') ||
     url.hostname.includes('firebaseio.com') ||

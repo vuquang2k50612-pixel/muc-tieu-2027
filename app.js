@@ -158,6 +158,7 @@
   let appState = createInitialState();
   let uiPrefs = {
     theme: 'light',
+    backdrop: true, // Atmospheric subtle photo backdrop
     selectedYear: defaultYear,
     activeTab: 'dashboard',
     workSubTab: 'tasks',
@@ -726,9 +727,27 @@
   function applyTheme(theme) {
     uiPrefs.theme = theme;
     document.documentElement.setAttribute('data-theme', theme);
+    document.body.classList.toggle('has-backdrop', uiPrefs.backdrop !== false);
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) metaTheme.setAttribute('content', theme === 'dark' ? '#111110' : '#F7F6F2');
     saveUiPrefs();
+  }
+
+  function renderRingSvg(pct, colorVar) {
+    const safePct = Math.max(0, Math.min(100, Math.round(pct || 0)));
+    const r = 22;
+    const c = 2 * Math.PI * r;
+    const offset = c * (1 - safePct / 100);
+    return `
+      <div class="ring-wrap">
+        <svg width="54" height="54" viewBox="0 0 54 54">
+          <circle cx="27" cy="27" r="${r}" fill="none" stroke="var(--bg-hover)" stroke-width="4.5"/>
+          <circle cx="27" cy="27" r="${r}" fill="none" stroke="${colorVar}" stroke-width="4.5" stroke-linecap="round"
+            stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${offset.toFixed(1)}"/>
+        </svg>
+        <span class="ring-pct">${safePct}%</span>
+      </div>
+    `;
   }
 
   // ---------- NAVIGATION & BADGES ----------
@@ -807,6 +826,10 @@
     const plat = detectMobilePlatform();
     const showMobileInstallBanner = plat.isMobile && !isStandaloneApp();
 
+    const taskPct = todayTasks.length > 0 ? Math.round(((todayTasks.length - pendingTasks.length) / todayTasks.length) * 100) : 0;
+    const studyPct = yd.studies.length > 0 ? Math.round((yd.studies.filter((s) => s.completed).length / yd.studies.length) * 100) : 0;
+    const bookPct = yd.books.length > 0 ? Math.round((yd.books.filter((b) => b.completed).length / yd.books.length) * 100) : 0;
+
     return `
       ${showMobileInstallBanner ? `
         <section class="install-banner">
@@ -824,51 +847,61 @@
         </section>
       ` : ''}
 
-      <section class="editorial-header">
+      <section class="cover-hero" style="background-image:url('./assets/cover-dashboard.jpg')">
         <div>
-          <div class="editorial-eyebrow">${esc(fmtDateHuman(activeDate))}</div>
-          <h1 class="editorial-title">Kế hoạch năm ${y}</h1>
+          <div class="cover-eyebrow">${esc(fmtDateHuman(activeDate))}</div>
+          <h1 class="cover-title">Kế hoạch năm ${y}</h1>
+          <div class="cover-desc">Theo dõi quỹ tích lũy, lịch làm việc, học vấn và đọc sách — tự động cộng dồn mọi hạng mục còn dang dở.</div>
         </div>
-        <div class="editorial-actions">
-          <button type="button" class="btn btn-outline btn-sm" data-action="open-sync">
+        <div class="cover-actions">
+          <button type="button" class="btn-glass" data-action="toggle-backdrop">
+            ${uiPrefs.backdrop !== false ? 'Tắt nền mờ' : 'Bật nền mờ'}
+          </button>
+          <button type="button" class="btn-glass" data-action="open-sync">
             ${ICON.phone} Đồng bộ & QR
           </button>
-          <button type="button" class="btn btn-outline btn-sm" data-action="create-shortcut">
+          <button type="button" class="btn-glass" data-action="create-shortcut">
             ${ICON.monitor} Màn hình chính
           </button>
         </div>
       </section>
 
-      <section class="metric-strip">
-        <div class="metric-cell">
-          <span class="metric-label">Cần tích quỹ hôm nay</span>
-          <span class="metric-val ${fundM.remainingDueToday > 0 ? 'ochre' : 'pine'}">${fmtVND(fundM.remainingDueToday)}</span>
-          <span class="metric-sub">
-            ${fundM.rolledOverFromPast > 0
-              ? `Gồm ${fmtCompactVND(fundM.rolledOverFromPast)} cộng dồn`
-              : fundM.monthTarget > 0
-                ? `Cả năm: ${fmtCompactVND(annualFund.annualSaved)}`
-                : `Chưa đặt hạn mức T${m}`}
-          </span>
-        </div>
+      <section class="pillar-grid">
+        <button type="button" class="pillar-card" data-goto-tab="fund">
+          ${renderRingSvg(annualFund.pct, 'var(--pine)')}
+          <div style="min-width:0">
+            <div class="metric-label">Quỹ dự phòng ${y}</div>
+            <div class="num" style="font-weight:700;font-size:0.95rem">${fmtCompactVND(annualFund.annualSaved)}</div>
+            <div class="metric-sub">${fundM.remainingDueToday > 0 ? `Hôm nay: ${fmtCompactVND(fundM.remainingDueToday)}` : 'Đã xong hôm nay'}</div>
+          </div>
+        </button>
 
-        <div class="metric-cell">
-          <span class="metric-label">Lịch Task hôm nay</span>
-          <span class="metric-val">${todayTasks.length - pendingTasks.length} / ${todayTasks.length}</span>
-          <span class="metric-sub">${pendingTasks.length > 0 ? `Còn ${pendingTasks.length} đầu việc` : 'Đã hoàn tất trong ngày'}</span>
-        </div>
+        <button type="button" class="pillar-card" data-goto-tab="work" data-work-sub="tasks">
+          ${renderRingSvg(taskPct, 'var(--accent)')}
+          <div style="min-width:0">
+            <div class="metric-label">Task hôm nay</div>
+            <div class="num" style="font-weight:700;font-size:0.95rem">${todayTasks.length - pendingTasks.length}/${todayTasks.length} việc</div>
+            <div class="metric-sub">${pendingTasks.length > 0 ? `Còn ${pendingTasks.length} việc` : 'Hoàn tất ngày'}</div>
+          </div>
+        </button>
 
-        <div class="metric-cell">
-          <span class="metric-label">Học vấn & Đọc sách</span>
-          <span class="metric-val ${rolloverTotal > 0 ? 'clay' : ''}">${activeStudies.length} học · ${activeBooks.length} sách</span>
-          <span class="metric-sub">${rolloverTotal > 0 ? `${rolloverTotal} mục đang cộng dồn hạn` : 'Đang đúng tiến độ'}</span>
-        </div>
+        <button type="button" class="pillar-card" data-goto-tab="work" data-work-sub="study">
+          ${renderRingSvg(studyPct, 'var(--ochre)')}
+          <div style="min-width:0">
+            <div class="metric-label">Học vấn ${y}</div>
+            <div class="num" style="font-weight:700;font-size:0.95rem">${yd.studies.filter((s) => s.completed).length}/${yd.studies.length} mục</div>
+            <div class="metric-sub">${activeStudies.filter((x) => x.st.isRollover).length > 0 ? `${activeStudies.filter((x) => x.st.isRollover).length} mục cộng dồn` : 'Đúng tiến độ'}</div>
+          </div>
+        </button>
 
-        <div class="metric-cell">
-          <span class="metric-label">Vốn đầu tư mục tiêu ${y}</span>
-          <span class="metric-val accent">${fmtCompactVND(totalInvestNeeded)}</span>
-          <span class="metric-sub">${openOther.length} mục tiêu mở · Đã có ${fmtCompactVND(totalInvestPrepared)}</span>
-        </div>
+        <button type="button" class="pillar-card" data-goto-tab="books">
+          ${renderRingSvg(bookPct, 'var(--ink-primary)')}
+          <div style="min-width:0">
+            <div class="metric-label">Đọc sách ${y}</div>
+            <div class="num" style="font-weight:700;font-size:0.95rem">${yd.books.filter((b) => b.completed).length}/${yd.books.length} quyển</div>
+            <div class="metric-sub">${activeBooks.length > 0 ? `Đang đọc ${activeBooks.length} cuốn` : 'Chưa có sách mở'}</div>
+          </div>
+        </button>
       </section>
 
       <section class="grid-2">
@@ -1073,41 +1106,80 @@
 
     const fm = computeFundMonthMetrics(y, selMonth, refDay);
     const annual = computeAnnualFundSummary(y);
+    const prevYearSummary = appState.years[String(y - 1)] ? computeAnnualFundSummary(y - 1) : null;
 
-    let monthPillsHtml = '';
+    // 12-month comparison metrics for dual bar chart & comparison table
+    const monthlyStats = [];
+    let maxBarVal = 1;
     for (let m = 1; m <= 12; m++) {
       const md = yd.fund.months[String(m)];
-      const t = Number(md.target || 0);
-      let s = 0;
-      for (const v of Object.values(md.days || {})) s += Number(v || 0);
-      const pct = t > 0 ? Math.min(100, Math.round((s / t) * 100)) : 0;
-      monthPillsHtml += `
-        <button type="button" class="month-pill ${m === selMonth ? 'active' : ''}" data-action="select-fund-month" data-month="${m}">
-          <div class="month-pill-name">
-            <span>Tháng ${m}</span>
-            <span style="color:${pct >= 100 && t > 0 ? 'var(--pine)' : 'var(--ink-muted)'}">${t > 0 ? pct + '%' : '—'}</span>
-          </div>
-          <div class="month-pill-sub">${t > 0 ? `${fmtCompactVND(s)} / ${fmtCompactVND(t)}` : 'Chưa đặt'}</div>
-        </button>
-      `;
+      const target = Number(md.target || 0);
+      let saved = 0;
+      for (const v of Object.values(md.days || {})) saved += Number(v || 0);
+      const diff = saved - target;
+      const pct = target > 0 ? Math.round((saved / target) * 100) : 0;
+      if (target > maxBarVal) maxBarVal = target;
+      if (saved > maxBarVal) maxBarVal = saved;
+      monthlyStats.push({ m, target, saved, diff, pct });
     }
 
+    const monthPillsHtml = monthlyStats.map((st) => `
+      <button type="button" class="month-pill ${st.m === selMonth ? 'active' : ''}" data-action="select-fund-month" data-month="${st.m}">
+        <div class="month-pill-name">
+          <span>Tháng ${st.m}</span>
+          <span style="color:${st.pct >= 100 && st.target > 0 ? 'var(--pine)' : 'var(--ink-muted)'}">${st.target > 0 ? st.pct + '%' : '—'}</span>
+        </div>
+        <div class="month-pill-sub">${st.target > 0 ? `${fmtCompactVND(st.saved)} / ${fmtCompactVND(st.target)}` : 'Chưa đặt'}</div>
+      </button>
+    `).join('');
+
     return `
+      <section class="cover-hero" style="background-image:url('./assets/cover-wealth.jpg');min-height:164px">
+        <div>
+          <div class="cover-eyebrow">Quản lý tài chính · Năm ${y}</div>
+          <h1 class="cover-title">Quỹ dự phòng ${fmtVND(annual.annualSaved)}</h1>
+          <div class="cover-desc">
+            Mục tiêu cả năm: ${fmtVND(annual.annualTarget)} (${annual.pct}%)
+            ${prevYearSummary && prevYearSummary.annualSaved > 0 ? ` · So với năm ${y - 1}: ${annual.annualSaved >= prevYearSummary.annualSaved ? '+' : ''}${fmtCompactVND(annual.annualSaved - prevYearSummary.annualSaved)}` : ''}
+          </div>
+        </div>
+        <label class="btn-glass" style="cursor:pointer">
+          <input type="checkbox" id="chkCarryMonths" ${yd.fund.carryAcrossMonths ? 'checked' : ''} style="accent-color:#fff" />
+          <span>Cộng dồn thiếu qua tháng sau</span>
+        </label>
+      </section>
+
       <section class="card">
         <div class="card-header">
           <div>
-            <div class="card-title">${ICON.wallet} Tổng Quỹ dự phòng năm ${y}</div>
-            <div class="card-sub num">Đã tích lũy <strong>${fmtVND(annual.annualSaved)}</strong> trên mục tiêu <strong>${fmtVND(annual.annualTarget)}</strong> (${annual.pct}%)</div>
+            <div class="card-title">${ICON.wallet} Biểu đồ so sánh 12 tháng năm ${y}</div>
+            <div class="card-sub">Bấm vào từng cột tháng để mở sổ chi tiết ngày của tháng đó</div>
           </div>
-          <label class="checkbox-row">
-            <input type="checkbox" id="chkCarryMonths" ${yd.fund.carryAcrossMonths ? 'checked' : ''} />
-            <span>Cộng dồn thiếu tháng trước sang tháng sau</span>
-          </label>
+          <div class="chart-legend">
+            <span><i class="legend-dot" style="background:var(--bg-hover);border:1px solid var(--border-medium)"></i>Mục tiêu</span>
+            <span><i class="legend-dot" style="background:var(--pine)"></i>Đạt mục tiêu</span>
+            <span><i class="legend-dot" style="background:var(--accent)"></i>Đang tích</span>
+          </div>
         </div>
-        <div class="progress-track" style="margin-bottom:16px">
-          <div class="progress-fill" style="width:${annual.pct}%"></div>
+
+        <div class="bar-chart-12">
+          ${monthlyStats.map((st) => {
+            const hT = st.target > 0 ? Math.max(6, Math.round((st.target / maxBarVal) * 100)) : 2;
+            const hA = st.saved > 0 ? Math.max(6, Math.round((st.saved / maxBarVal) * 100)) : 2;
+            return `
+              <div class="bar-col ${st.m === selMonth ? 'active' : ''}" data-action="select-fund-month" data-month="${st.m}" title="Tháng ${st.m}: Đã tích ${fmtVND(st.saved)} / Mục tiêu ${fmtVND(st.target)}">
+                <span class="bar-top-val">${st.saved > 0 ? fmtCompactVND(st.saved) : ''}</span>
+                <div class="bar-pair">
+                  <div class="bar-item target" style="height:${hT}%"></div>
+                  <div class="bar-item actual ${st.saved < st.target ? 'short' : ''}" style="height:${hA}%"></div>
+                </div>
+                <span class="bar-lbl">T${st.m}</span>
+              </div>
+            `;
+          }).join('')}
         </div>
-        <div class="month-strip">${monthPillsHtml}</div>
+
+        <div class="month-strip" style="margin-top:16px">${monthPillsHtml}</div>
       </section>
 
       <section class="card">
@@ -1212,6 +1284,62 @@
               </button>
             `;
           }).join('')}
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-title">Bảng đối chiếu số liệu tiết kiệm 12 tháng (${y})</div>
+            <div class="card-sub">So sánh mục tiêu đặt ra, số tiền thực tích và chênh lệch thừa / thiếu từng tháng</div>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Tháng</th>
+                <th class="text-right">Mục tiêu</th>
+                <th class="text-right">Thực tích</th>
+                <th class="text-right">Chênh lệch</th>
+                <th class="text-right">Hoàn thành</th>
+                <th>Trạng thái</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${monthlyStats.map((st) => {
+                const statusBadge = st.target === 0
+                  ? '<span class="badge badge-active">Chưa đặt</span>'
+                  : st.saved >= st.target
+                    ? '<span class="badge badge-done">Đạt mục tiêu</span>'
+                    : st.saved > 0
+                      ? '<span class="badge badge-warn">Đang tích</span>'
+                      : '<span class="badge badge-rollover">Chưa tích</span>';
+                return `
+                  <tr class="${st.m === selMonth ? 'is-highlight' : ''}" data-action="select-fund-month" data-month="${st.m}" style="cursor:pointer">
+                    <td><strong>Tháng ${st.m}/${y}</strong></td>
+                    <td class="text-right">${fmtVND(st.target)}</td>
+                    <td class="text-right" style="color:var(--pine);font-weight:600">${fmtVND(st.saved)}</td>
+                    <td class="text-right" style="color:${st.diff >= 0 ? 'var(--pine)' : 'var(--clay)'}">${st.target > 0 ? (st.diff >= 0 ? '+' : '') + fmtVND(st.diff) : '—'}</td>
+                    <td class="text-right">${st.target > 0 ? st.pct + '%' : '—'}</td>
+                    <td>${statusBadge}</td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+            <tfoot>
+              <tr>
+                <td>Tổng năm ${y}</td>
+                <td class="text-right">${fmtVND(annual.annualTarget)}</td>
+                <td class="text-right" style="color:var(--pine)">${fmtVND(annual.annualSaved)}</td>
+                <td class="text-right" style="color:${annual.annualSaved >= annual.annualTarget ? 'var(--pine)' : 'var(--clay)'}">
+                  ${annual.annualTarget > 0 ? (annual.annualSaved >= annual.annualTarget ? '+' : '') + fmtVND(annual.annualSaved - annual.annualTarget) : '—'}
+                </td>
+                <td class="text-right">${annual.pct}%</td>
+                <td></td>
+              </tr>
+            </tfoot>
+          </table>
         </div>
       </section>
     `;
@@ -1453,6 +1581,18 @@
     const doneCount = allWithStatus.filter((x) => x.item.completed).length;
     const rolloverCount = allWithStatus.filter((x) => x.st.isRollover).length;
     const readingCount = allWithStatus.filter((x) => !x.item.completed).length;
+    const onTimeDone = allWithStatus.filter((x) => x.item.completed && x.st.rolloverDays === 0).length;
+    const onTimeRate = doneCount > 0 ? Math.round((onTimeDone / doneCount) * 100) : 0;
+
+    // Books completed per month (T1..T12)
+    const booksPerMonth = Array(12).fill(0);
+    allWithStatus.forEach(({ item }) => {
+      if (item.completed) {
+        const dt = parseYMD(item.completedAt || item.deadlineDate);
+        if (dt.y === y && dt.m >= 1 && dt.m <= 12) booksPerMonth[dt.m - 1]++;
+      }
+    });
+    const maxBooksM = Math.max(1, ...booksPerMonth);
 
     const filtered = allWithStatus
       .filter(({ item }) => (filter === 'active' ? !item.completed : filter === 'done' ? item.completed : true))
@@ -1463,11 +1603,19 @@
       });
 
     return `
-      <section class="metric-strip" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+      <section class="cover-hero" style="background-image:url('./assets/cover-books.jpg');min-height:164px">
+        <div>
+          <div class="cover-eyebrow">Thư viện cá nhân · Năm ${y}</div>
+          <h1 class="cover-title">Đọc sách & Tích lũy tri thức</h1>
+          <div class="cover-desc">Đã hoàn thành ${doneCount}/${yd.books.length} quyển · Tỷ lệ đọc đúng hạn: ${doneCount > 0 ? onTimeRate + '%' : 'Chưa có dữ liệu'}</div>
+        </div>
+      </section>
+
+      <section class="metric-strip" style="grid-template-columns:repeat(4,minmax(0,1fr))">
         <div class="metric-cell">
           <span class="metric-label">Đang đọc</span>
           <span class="metric-val">${readingCount} quyển</span>
-          <span class="metric-sub">Theo dõi đến khi hoàn thành</span>
+          <span class="metric-sub">Theo dõi đến khi xong</span>
         </div>
         <div class="metric-cell">
           <span class="metric-label">Đang cộng dồn hạn</span>
@@ -1475,9 +1623,37 @@
           <span class="metric-sub">Tự chuyển tiếp vào hôm nay</span>
         </div>
         <div class="metric-cell">
-          <span class="metric-label">Đã đọc xong năm ${y}</span>
+          <span class="metric-label">Đã đọc xong (${y})</span>
           <span class="metric-val pine">${doneCount} quyển</span>
-          <span class="metric-sub">Tổng danh sách: ${yd.books.length} quyển</span>
+          <span class="metric-sub">Đúng hạn: ${onTimeDone} quyển</span>
+        </div>
+        <div class="metric-cell">
+          <span class="metric-label">Tỷ lệ đúng hạn</span>
+          <span class="metric-val accent">${doneCount > 0 ? onTimeRate + '%' : '—'}</span>
+          <span class="metric-sub">Hiệu suất kỷ luật đọc</span>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-title">${ICON.book} Biểu đồ sách hoàn thành theo tháng (${y})</div>
+            <div class="card-sub">Theo dõi nhịp độ đọc sách qua 12 tháng trong năm</div>
+          </div>
+        </div>
+        <div class="bar-chart-12" style="height:142px">
+          ${booksPerMonth.map((cnt, idx) => {
+            const h = cnt > 0 ? Math.max(12, Math.round((cnt / maxBooksM) * 100)) : 3;
+            return `
+              <div class="bar-col">
+                <span class="bar-top-val">${cnt > 0 ? cnt : ''}</span>
+                <div class="bar-pair" style="height:98px">
+                  <div class="bar-item single" style="height:${h}%;background:${cnt > 0 ? 'var(--pine)' : 'var(--bg-hover)'}"></div>
+                </div>
+                <span class="bar-lbl">T${idx + 1}</span>
+              </div>
+            `;
+          }).join('')}
         </div>
       </section>
 
@@ -1561,6 +1737,49 @@
               }).join('')}
         </div>
       </section>
+
+      ${allWithStatus.length > 0 ? `
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Bảng so sánh hiệu suất đọc sách (${y})</div>
+              <div class="card-sub">Đối chiếu số ngày dự kiến ban đầu với thực tế hoàn thành hoặc số ngày bị cộng dồn</div>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Tên sách</th>
+                  <th class="text-right">Kế hoạch</th>
+                  <th class="text-right">Thực tế</th>
+                  <th class="text-right">Chênh lệch</th>
+                  <th>Đánh giá</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${allWithStatus.map(({ item, st }) => {
+                  const planned = Math.max(1, diffDays(item.startDate, item.deadlineDate) + 1);
+                  const endRef = item.completed ? (item.completedAt || activeDate) : (activeDate > item.startDate ? activeDate : item.startDate);
+                  const actual = Math.max(1, diffDays(item.startDate, endRef) + 1);
+                  const delta = item.completed ? diffDays(item.deadlineDate, item.completedAt || activeDate) : st.rolloverDays;
+                  return `
+                    <tr>
+                      <td><strong>${esc(item.title)}</strong></td>
+                      <td class="text-right">${planned} ngày</td>
+                      <td class="text-right">${item.completed ? `${actual} ngày` : `Ngày thứ ${actual}`}</td>
+                      <td class="text-right" style="color:${delta > 0 ? 'var(--clay)' : 'var(--pine)'}">
+                        ${delta > 0 ? `+${delta} ngày trễ` : item.completed && delta < 0 ? `Sớm ${Math.abs(delta)} ngày` : 'Đúng hạn'}
+                      </td>
+                      <td><span class="badge ${st.badgeClass}">${esc(st.badgeText)}</span></td>
+                    </tr>
+                  `;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ` : ''}
     `;
   }
 
@@ -1591,6 +1810,14 @@
         return String(a.deadlineDate).localeCompare(String(b.deadlineDate));
       });
 
+    // Category investment allocation chart data
+    const catTotals = {};
+    yd.otherGoals.forEach((g) => {
+      const cat = g.category || 'Khác';
+      catTotals[cat] = (catTotals[cat] || 0) + Number(g.investmentCost || 0);
+    });
+    const catEntries = Object.entries(catTotals).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+
     return `
       <section class="metric-strip" style="grid-template-columns:repeat(3,minmax(0,1fr))">
         <div class="metric-cell">
@@ -1609,6 +1836,33 @@
           <span class="metric-sub">Cho các mục tiêu chưa hoàn thành</span>
         </div>
       </section>
+
+      ${catEntries.length > 0 ? `
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <div class="card-title">Phân bổ vốn đầu tư theo danh mục (${y})</div>
+              <div class="card-sub">So sánh tỷ trọng ngân sách dự kiến giữa các nhóm mục tiêu</div>
+            </div>
+          </div>
+          <div class="hbar-list">
+            ${catEntries.map(([cat, amt]) => {
+              const pct = totalInvest > 0 ? Math.round((amt / totalInvest) * 100) : 0;
+              return `
+                <div class="hbar-row">
+                  <div class="hbar-head">
+                    <strong>${esc(cat)}</strong>
+                    <span>${fmtVND(amt)} (${pct}%)</span>
+                  </div>
+                  <div class="progress-track">
+                    <div class="progress-fill" style="width:${pct}%;background:var(--accent)"></div>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </section>
+      ` : ''}
 
       <section class="card">
         <div class="card-header">
@@ -2258,6 +2512,11 @@
       const yd = ensureYear(y);
 
       if (act === 'close-modal') closeModal();
+      else if (act === 'toggle-backdrop') {
+        uiPrefs.backdrop = uiPrefs.backdrop === false ? true : false;
+        applyTheme(uiPrefs.theme);
+        renderAll();
+      }
       else if (act === 'open-sync') openSyncModal('cloud');
       else if (act === 'switch-sync-tab') openSyncModal(btn.dataset.tab);
       else if (act === 'create-shortcut') handleCreateDesktopShortcut();
@@ -2540,7 +2799,11 @@
     renderAll();
 
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
+      if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') {
+        navigator.serviceWorker.getRegistrations().then((regs) => regs.forEach((r) => r.unregister())).catch(() => {});
+      } else {
+        navigator.serviceWorker.register('./sw.js?v=6').catch(() => {});
+      }
     }
 
     try {
