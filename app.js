@@ -103,14 +103,26 @@
     return n.toLocaleString('vi-VN') + ' ₫';
   }
 
+  const MAX_SAFE_MONEY = 999999999999999; // 15 digits max — well inside Number.MAX_SAFE_INTEGER
+
   function parseMoneyInput(raw) {
-    const digits = String(raw || '').replace(/[^\d]/g, '');
-    return digits ? Number(digits) : 0;
+    const digits = String(raw || '').replace(/[^\d]/g, '').slice(0, 15);
+    const val = digits ? Number(digits) : 0;
+    return Math.min(MAX_SAFE_MONEY, Math.max(0, val));
   }
 
   function formatMoneyInputLive(inputEl) {
     const val = parseMoneyInput(inputEl.value);
     inputEl.value = val > 0 ? val.toLocaleString('vi-VN') : '';
+  }
+
+  function requireTitle(raw) {
+    const clean = String(raw || '').trim();
+    if (!clean) {
+      showToast('Vui lòng nhập tiêu đề hợp lệ (không để trống)', 'warn');
+      return null;
+    }
+    return clean;
   }
 
   function uid() {
@@ -130,7 +142,7 @@
   function createEmptyYearData() {
     const months = {};
     for (let m = 1; m <= 12; m++) {
-      months[String(m)] = { target: 0, days: {} };
+      months[String(m)] = { target: 0, targetUpdatedAt: 0, days: {}, dayUpdatedAt: {} };
     }
     return {
       fund: { carryAcrossMonths: true, months },
@@ -143,32 +155,38 @@
 
   function createInitialState() {
     return {
-      version: 1,
+      version: 2,
       updatedAt: 0,
       deviceId: uid(),
+      deletedIds: {},
       years: { '2027': createEmptyYearData() }
     };
   }
 
-  // ---------- RUNTIME STATE ----------
-  const realToday = getRealTodayStr();
-  const realYear = parseYMD(realToday).y;
-  const defaultYear = realYear >= 2027 ? realYear : 2027;
+  // ---------- RUNTIME STATE (Live Midnight-Aware Clock: BUG-06) ----------
+  let lastKnownToday = getRealTodayStr();
+  function getTodayStr() {
+    return getRealTodayStr();
+  }
+  function getDefaultYear() {
+    const ry = parseYMD(getTodayStr()).y;
+    return ry >= 2027 ? ry : 2027;
+  }
 
   let appState = createInitialState();
   let uiPrefs = {
     theme: 'light',
-    backdrop: true, // Atmospheric subtle photo backdrop
-    selectedYear: defaultYear,
+    backdrop: true,
+    selectedYear: getDefaultYear(),
     activeTab: 'dashboard',
     workSubTab: 'tasks',
     studyFilter: 'active',
     bookFilter: 'active',
     otherFilter: 'all',
-    fundMonth: defaultYear === realYear ? parseYMD(realToday).m : 1
+    fundMonth: getDefaultYear() === parseYMD(getTodayStr()).y ? parseYMD(getTodayStr()).m : 1
   };
 
-  let activeDate = defaultYear === realYear ? realToday : `${defaultYear}-01-01`;
+  let activeDate = getDefaultYear() === parseYMD(getTodayStr()).y ? getTodayStr() : `${getDefaultYear()}-01-01`;
 
   let cloudConfig = {
     enabled: false,
@@ -201,6 +219,7 @@
   function ensureYear(year) {
     const key = String(year);
     if (!appState.years) appState.years = {};
+    if (!appState.deletedIds) appState.deletedIds = {};
     if (!appState.years[key]) {
       appState.years[key] = createEmptyYearData();
     } else {
@@ -208,8 +227,10 @@
       if (!yd.fund) yd.fund = { carryAcrossMonths: true, months: {} };
       if (!yd.fund.months) yd.fund.months = {};
       for (let m = 1; m <= 12; m++) {
-        if (!yd.fund.months[String(m)]) yd.fund.months[String(m)] = { target: 0, days: {} };
-        if (!yd.fund.months[String(m)].days) yd.fund.months[String(m)].days = {};
+        const mk = String(m);
+        if (!yd.fund.months[mk]) yd.fund.months[mk] = { target: 0, targetUpdatedAt: 0, days: {}, dayUpdatedAt: {} };
+        if (!yd.fund.months[mk].days) yd.fund.months[mk].days = {};
+        if (!yd.fund.months[mk].dayUpdatedAt) yd.fund.months[mk].dayUpdatedAt = {};
       }
       if (!Array.isArray(yd.dailyTasks)) yd.dailyTasks = [];
       if (!Array.isArray(yd.studies)) yd.studies = [];
@@ -219,24 +240,75 @@
     return appState.years[key];
   }
 
-  // ---------- CORE ROLLOVER CALCULATIONS ----------
-  function computeFundMonthMetrics(year, month, refDay) {
+  // ---------- CROSS-YEAR STUDY & BOOK HELPERS (BUG-08) ----------
+  function getStudiesForYearView(year) {
+    const curYd = ensureYear(year);
+    const list = curYd.studies.map((s) => ({ ...s, _ownerYear: year }));
+    const prevKey = String(year - 1);
+    if (appState.years && appState.years[prevKey] && Array.isArray(appState.years[prevKey].studies)) {
+      appState.years[prevKey].studies.forEach((s) => {
+        if (!s.completed) list.push({ ...s, _ownerYear: year - 1 });
+      });
+    }
+    return list;
+  }
+
+  function getBooksForYearView(year) {
+    const curYd = ensureYear(year);
+    const list = curYd.books.map((b) => ({ ...b, _ownerYear: year }));
+    const prevKey = String(year - 1);
+    if (appState.years && appState.years[prevKey] && Array.isArray(appState.years[prevKey].books)) {
+      appState.years[prevKey].books.forEach((b) => {
+        if (!b.completed) list.push({ ...b, _ownerYear: year - 1 });
+      });
+    }
+    return list;
+  }
+
+  function findItemAcrossYears(collectionKey, id, hintYear) {
+    const candidates = [Number(hintYear || uiPrefs.selectedYear), Number(uiPrefs.selectedYear) - 1];
+    for (const cy of candidates) {
+      const yd = appState.years?.[String(cy)];
+      if (!yd || !Array.isArray(yd[collectionKey])) continue;
+      const item = yd[collectionKey].find((x) => x.id === id);
+      if (item) return { item, ownerYear: cy, yd };
+    }
+    for (const [yk, yd] of Object.entries(appState.years || {})) {
+      if (!yd || !Array.isArray(yd[collectionKey])) continue;
+      const item = yd[collectionKey].find((x) => x.id === id);
+      if (item) return { item, ownerYear: Number(yk), yd };
+    }
+    return null;
+  }
+
+  // ---------- CORE ROLLOVER CALCULATIONS (BUG-01 & BUG-04 FIXED) ----------
+  function computeFundMonthMetrics(year, month, refDay, activeDateStr = activeDate) {
     const yd = ensureYear(year);
     const totalDays = daysInMonth(year, month);
     const mData = yd.fund.months[String(month)];
     const monthTarget = Number(mData.target || 0);
     const baseDaily = monthTarget > 0 ? Math.round(monthTarget / totalDays) : 0;
 
-    let priorMonthsShortfall = 0;
+    const ap = parseYMD(activeDateStr);
+    const isFutureMonth = year > ap.y || (year === ap.y && month > ap.m);
+    const isPastMonth = year < ap.y || (year === ap.y && month < ap.m);
+
+    // Only carry over balance from ALREADY COMPLETED prior months relative to activeDateStr!
+    // Never count unelapsed future months as "debt" (fixes BUG-01 & BUG-04)
+    // Also supports surplus credit from over-saving in prior completed months!
+    let priorMonthsNet = 0; // negative = shortfall debt, positive = surplus credit
     if (yd.fund.carryAcrossMonths && month > 1) {
-      for (let pm = 1; pm < month; pm++) {
+      const completedUpperMonth = year < ap.y ? month - 1 : (year === ap.y ? Math.min(month - 1, ap.m - 1) : 0);
+      for (let pm = 1; pm <= completedUpperMonth; pm++) {
         const pmData = yd.fund.months[String(pm)];
         const pmTarget = Number(pmData.target || 0);
         let pmSaved = 0;
         for (const v of Object.values(pmData.days || {})) pmSaved += Number(v || 0);
-        if (pmTarget > pmSaved) priorMonthsShortfall += (pmTarget - pmSaved);
+        priorMonthsNet += (pmSaved - pmTarget);
       }
     }
+    const priorMonthsShortfall = priorMonthsNet < 0 ? -priorMonthsNet : 0;
+    const priorMonthsSurplus = priorMonthsNet > 0 ? priorMonthsNet : 0;
 
     let totalSavedInMonth = 0;
     for (let d = 1; d <= totalDays; d++) {
@@ -253,18 +325,20 @@
     const cumTargetPrev = clampedDay > 1 ? Math.round((monthTarget * (clampedDay - 1)) / totalDays) : 0;
     const cumTargetRef = Math.round((monthTarget * clampedDay) / totalDays);
 
-    const rolledOverFromPast = Math.max(0, (priorMonthsShortfall + cumTargetPrev) - savedBeforeRef);
-    const totalDueForDay = Math.max(0, (priorMonthsShortfall + cumTargetRef) - savedBeforeRef);
-    const remainingDueToday = Math.max(0, totalDueForDay - savedOnRef);
+    // Net offset from prior completed months (debt increases target, surplus reduces target)
+    const netPriorAdj = priorMonthsShortfall - priorMonthsSurplus;
+    const rolledOverFromPast = isFutureMonth ? 0 : Math.max(0, (netPriorAdj + cumTargetPrev) - savedBeforeRef);
+    const totalDueForDay = isFutureMonth ? baseDaily : Math.max(0, (netPriorAdj + cumTargetRef) - savedBeforeRef);
+    const remainingDueToday = isFutureMonth ? 0 : Math.max(0, totalDueForDay - savedOnRef);
 
     const dayCells = [];
     let runningSaved = 0;
     for (let d = 1; d <= totalDays; d++) {
       const saved = Number(mData.days[String(d)] || 0);
       const cumTargetD = Math.round((monthTarget * d) / totalDays);
-      const dueEnteringD = Math.max(0, (priorMonthsShortfall + cumTargetD) - runningSaved);
+      const dueEnteringD = Math.max(0, (netPriorAdj + cumTargetD) - runningSaved);
       runningSaved += saved;
-      const shortfallAfterD = Math.max(0, (priorMonthsShortfall + cumTargetD) - runningSaved);
+      const shortfallAfterD = Math.max(0, (netPriorAdj + cumTargetD) - runningSaved);
       dayCells.push({
         day: d,
         dateStr: makeYMD(year, month, d),
@@ -275,7 +349,8 @@
     }
 
     return {
-      year, month, totalDays, monthTarget, baseDaily, priorMonthsShortfall,
+      year, month, totalDays, monthTarget, baseDaily,
+      isFutureMonth, isPastMonth, priorMonthsShortfall, priorMonthsSurplus,
       totalSavedInMonth, monthRemaining: Math.max(0, monthTarget - totalSavedInMonth),
       clampedDay, savedOnRef, rolledOverFromPast, totalDueForDay, remainingDueToday, dayCells
     };
@@ -495,16 +570,130 @@
     updateSyncIndicators();
   }
 
+  // ---------- SMART 3-WAY STATE MERGE FOR MULTI-DEVICE SYNC (BUG-02 FIXED) ----------
+  function mergeItemArrays(arrA, arrB, deletedIds, fallbackTsA, fallbackTsB) {
+    const map = new Map();
+    const ingest = (arr, fallbackTs) => {
+      for (const item of arr || []) {
+        if (!item || !item.id) continue;
+        const ts = Number(item.updatedAt || fallbackTs || 0);
+        const delTs = Number(deletedIds[item.id] || 0);
+        if (delTs && delTs >= ts) continue;
+        const prev = map.get(item.id);
+        if (!prev || ts >= Number(prev.updatedAt || 0)) {
+          map.set(item.id, { ...item, updatedAt: ts });
+        }
+      }
+    };
+    ingest(arrA, fallbackTsA);
+    ingest(arrB, fallbackTsB);
+    return Array.from(map.values());
+  }
+
+  function mergeAppStates(localState, remoteState) {
+    if (!remoteState || !remoteState.years) return localState;
+    if (!localState || !localState.years) return remoteState;
+
+    const tsL = Number(localState.updatedAt || 0);
+    const tsR = Number(remoteState.updatedAt || 0);
+
+    // Merge deletion tombstones (keep tombstones within 90 days)
+    const cutoff = Date.now() - 90 * 86400000;
+    const deletedIds = {};
+    for (const src of [localState.deletedIds || {}, remoteState.deletedIds || {}]) {
+      for (const [id, ts] of Object.entries(src)) {
+        const n = Number(ts || 0);
+        if (n >= cutoff && n > Number(deletedIds[id] || 0)) deletedIds[id] = n;
+      }
+    }
+
+    const allYearKeys = new Set([
+      ...Object.keys(localState.years || {}),
+      ...Object.keys(remoteState.years || {})
+    ]);
+    const mergedYears = {};
+
+    for (const yk of allYearKeys) {
+      const ly = localState.years?.[yk] || createEmptyYearData();
+      const ry = remoteState.years?.[yk] || createEmptyYearData();
+
+      const mergedMonths = {};
+      for (let m = 1; m <= 12; m++) {
+        const mk = String(m);
+        const lm = ly.fund?.months?.[mk] || { target: 0, targetUpdatedAt: 0, days: {}, dayUpdatedAt: {} };
+        const rm = ry.fund?.months?.[mk] || { target: 0, targetUpdatedAt: 0, days: {}, dayUpdatedAt: {} };
+
+        const ltTs = Number(lm.targetUpdatedAt || (lm.target ? tsL : 0));
+        const rtTs = Number(rm.targetUpdatedAt || (rm.target ? tsR : 0));
+        const useRTarget = rtTs > ltTs;
+
+        const mergedDays = {};
+        const mergedDayTs = {};
+        const dayKeys = new Set([
+          ...Object.keys(lm.days || {}),
+          ...Object.keys(rm.days || {}),
+          ...Object.keys(lm.dayUpdatedAt || {}),
+          ...Object.keys(rm.dayUpdatedAt || {})
+        ]);
+        for (const dk of dayKeys) {
+          const ldTs = Number(lm.dayUpdatedAt?.[dk] || (lm.days?.[dk] !== undefined ? tsL : 0));
+          const rdTs = Number(rm.dayUpdatedAt?.[dk] || (rm.days?.[dk] !== undefined ? tsR : 0));
+          const pickRemote = rdTs > ldTs;
+          const val = pickRemote ? rm.days?.[dk] : lm.days?.[dk];
+          if (val !== undefined && Number(val) > 0) mergedDays[dk] = Number(val);
+          const winTs = Math.max(ldTs, rdTs);
+          if (winTs > 0) mergedDayTs[dk] = winTs;
+        }
+
+        mergedMonths[mk] = {
+          target: useRTarget ? Number(rm.target || 0) : Number(lm.target || 0),
+          targetUpdatedAt: Math.max(ltTs, rtTs),
+          days: mergedDays,
+          dayUpdatedAt: mergedDayTs
+        };
+      }
+
+      mergedYears[yk] = {
+        fund: {
+          carryAcrossMonths: tsR > tsL ? (ry.fund?.carryAcrossMonths ?? true) : (ly.fund?.carryAcrossMonths ?? true),
+          months: mergedMonths
+        },
+        dailyTasks: mergeItemArrays(ly.dailyTasks, ry.dailyTasks, deletedIds, tsL, tsR),
+        studies: mergeItemArrays(ly.studies, ry.studies, deletedIds, tsL, tsR),
+        books: mergeItemArrays(ly.books, ry.books, deletedIds, tsL, tsR),
+        otherGoals: mergeItemArrays(ly.otherGoals, ry.otherGoals, deletedIds, tsL, tsR)
+      };
+    }
+
+    return {
+      version: 2,
+      updatedAt: Math.max(tsL, tsR, Date.now()),
+      deviceId: localState.deviceId || uid(),
+      deletedIds,
+      years: mergedYears
+    };
+  }
+
   async function syncFromCloudIfNewer(silent = true) {
     if (!cloudConfig.enabled || !navigator.onLine) return false;
     try {
+      const remote = await cloudPull();
       if (syncRuntime.pendingCloudPush) {
+        // Pull first & 3-way merge so offline edits NEVER clobber edits from the other device!
+        if (remote && remote.years) {
+          appState = mergeAppStates(appState, remote);
+          ensureYear(uiPrefs.selectedYear);
+          saveLocalState();
+          await pushToLocalServer();
+        }
         await cloudPush();
+        renderAll();
+        if (!silent) showToast('Đã gộp và đồng bộ an toàn giữa 2 thiết bị');
         return true;
       }
-      const remote = await cloudPull();
+
       if (remote && remote.years && Number(remote.updatedAt || 0) > Number(appState.updatedAt || 0)) {
-        appState = remote;
+        appState = mergeAppStates(appState, remote);
         ensureYear(uiPrefs.selectedYear);
         saveLocalState();
         await pushToLocalServer();
@@ -514,7 +703,7 @@
         renderAll();
         if (!silent) showToast('Đã cập nhật dữ liệu mới nhất từ Cloud');
         return true;
-      } else if (!remote && Number(appState.updatedAt || 0) > 0) {
+      } else if ((!remote || Number(appState.updatedAt || 0) > Number(remote.updatedAt || 0)) && Number(appState.updatedAt || 0) > 0) {
         await cloudPush();
       } else {
         syncRuntime.status = 'synced';
@@ -606,7 +795,17 @@
     if (!b64) return false;
     try {
       const jsonStr = decodeURIComponent(escape(atob(b64)));
-      const cfg = JSON.parse(jsonStr);
+      const raw = JSON.parse(jsonStr);
+      // Support BOTH compact QR keys (BUG-05) and legacy full keys
+      const cfg = raw.p ? {
+        provider: raw.p === 'f' ? 'firebase' : 'supabase',
+        supabaseUrl: raw.s || '',
+        supabaseAnonKey: raw.k || '',
+        syncId: raw.i || '',
+        mobileWebUrl: raw.w || '',
+        firebaseUrl: raw.f || '',
+        firebaseSecret: raw.fs || ''
+      } : raw;
       if (cfg && (cfg.firebaseUrl || cfg.supabaseUrl)) {
         cloudConfig = { ...cloudConfig, ...cfg, enabled: true };
         saveCloudConfig();
@@ -621,16 +820,20 @@
   }
 
   function buildPairingPayloadB64() {
-    const payload = {
-      provider: cloudConfig.provider,
-      firebaseUrl: cloudConfig.firebaseUrl,
-      firebaseSecret: cloudConfig.firebaseSecret,
-      supabaseUrl: cloudConfig.supabaseUrl,
-      supabaseAnonKey: cloudConfig.supabaseAnonKey,
-      syncId: cloudConfig.syncId,
-      mobileWebUrl: cloudConfig.mobileWebUrl
+    // Compact keys cut QR payload size nearly in half (fixes BUG-05!)
+    const compact = {
+      p: cloudConfig.provider === 'firebase' ? 'f' : 's',
+      i: cloudConfig.syncId
     };
-    return btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
+    if (cloudConfig.provider === 'firebase') {
+      if (cloudConfig.firebaseUrl) compact.f = cloudConfig.firebaseUrl;
+      if (cloudConfig.firebaseSecret) compact.fs = cloudConfig.firebaseSecret;
+    } else {
+      if (cloudConfig.supabaseUrl) compact.s = cloudConfig.supabaseUrl;
+      if (cloudConfig.supabaseAnonKey) compact.k = cloudConfig.supabaseAnonKey;
+    }
+    if (cloudConfig.mobileWebUrl) compact.w = cloudConfig.mobileWebUrl;
+    return btoa(unescape(encodeURIComponent(JSON.stringify(compact))));
   }
 
   function buildPairingUrl(useQueryParam = false) {
@@ -641,19 +844,34 @@
     return useQueryParam ? `${cleanBase}?pair=${encodeURIComponent(b64)}` : `${cleanBase}#pair=${b64}`;
   }
 
-  // ---------- TOAST & MODAL ----------
-  function showToast(msg, type = 'info') {
+  // ---------- TOAST (WITH UNDO SUPPORT: BUG-12) & MODAL ----------
+  function showToast(msg, type = 'info', undoHandler = null) {
     const stack = document.getElementById('toastStack');
     if (!stack) return;
     const el = document.createElement('div');
     el.className = `toast ${type}`;
-    el.textContent = msg;
+    const span = document.createElement('span');
+    span.textContent = msg;
+    el.appendChild(span);
+
+    if (typeof undoHandler === 'function') {
+      const undoBtn = document.createElement('button');
+      undoBtn.type = 'button';
+      undoBtn.className = 'toast-undo-btn';
+      undoBtn.textContent = 'Hoàn tác';
+      undoBtn.addEventListener('click', () => {
+        undoHandler();
+        el.remove();
+      });
+      el.appendChild(undoBtn);
+    }
+
     stack.appendChild(el);
     setTimeout(() => {
       el.style.opacity = '0';
       el.style.transition = 'opacity 0.22s';
       setTimeout(() => el.remove(), 230);
-    }, 2900);
+    }, undoHandler ? 5200 : 2900);
   }
 
   function openModal(html) {
@@ -694,9 +912,10 @@
     uiPrefs.selectedYear = y;
     ensureYear(y);
 
-    const realParts = parseYMD(realToday);
+    const realNow = getTodayStr();
+    const realParts = parseYMD(realNow);
     if (y === realParts.y) {
-      activeDate = realToday;
+      activeDate = realNow;
       uiPrefs.fundMonth = realParts.m;
     } else {
       const curParts = parseYMD(activeDate);
@@ -782,10 +1001,10 @@
       btn.classList.toggle('active', btn.dataset.tab === uiPrefs.activeTab);
     });
 
-    const fundMetrics = computeFundMonthMetrics(y, m, d);
+    const fundMetrics = computeFundMonthMetrics(y, m, d, activeDate);
     const todayTasks = getTasksForDate(y, activeDate).filter((t) => !t.completed);
-    const activeStudies = yd.studies.filter((s) => evaluateRangeItemStatus(s, activeDate).isActiveToday);
-    const activeBooks = yd.books.filter((b) => evaluateRangeItemStatus(b, activeDate).isActiveToday);
+    const activeStudies = getStudiesForYearView(y).filter((s) => evaluateRangeItemStatus(s, activeDate).isActiveToday);
+    const activeBooks = getBooksForYearView(y).filter((b) => evaluateRangeItemStatus(b, activeDate).isActiveToday);
     const openOther = yd.otherGoals.filter((g) => !g.completed);
 
     const totalToday = (fundMetrics.remainingDueToday > 0 ? 1 : 0) + todayTasks.length + activeStudies.length + activeBooks.length;
@@ -803,17 +1022,19 @@
     const yd = ensureYear(y);
     const { m, d } = parseYMD(activeDate);
 
-    const fundM = computeFundMonthMetrics(y, m, d);
+    const fundM = computeFundMonthMetrics(y, m, d, activeDate);
     const annualFund = computeAnnualFundSummary(y);
     const todayTasks = getTasksForDate(y, activeDate);
     const pendingTasks = todayTasks.filter((t) => !t.completed);
 
-    const activeStudies = yd.studies
+    const allStudiesView = getStudiesForYearView(y);
+    const activeStudies = allStudiesView
       .map((s) => ({ item: s, st: evaluateRangeItemStatus(s, activeDate) }))
       .filter((x) => x.st.isActiveToday)
       .sort((a, b) => b.st.rolloverDays - a.st.rolloverDays);
 
-    const activeBooks = yd.books
+    const allBooksView = getBooksForYearView(y);
+    const activeBooks = allBooksView
       .map((b) => ({ item: b, st: evaluateRangeItemStatus(b, activeDate) }))
       .filter((x) => x.st.isActiveToday)
       .sort((a, b) => b.st.rolloverDays - a.st.rolloverDays);
@@ -1104,7 +1325,7 @@
       ? activeParts.d
       : (y === activeParts.y && selMonth < activeParts.m ? daysInMonth(y, selMonth) : 1);
 
-    const fm = computeFundMonthMetrics(y, selMonth, refDay);
+    const fm = computeFundMonthMetrics(y, selMonth, refDay, activeDate);
     const annual = computeAnnualFundSummary(y);
     const prevYearSummary = appState.years[String(y - 1)] ? computeAnnualFundSummary(y - 1) : null;
 
@@ -1162,7 +1383,8 @@
           </div>
         </div>
 
-        <div class="bar-chart-12">
+        <div class="chart-scroll-x">
+          <div class="bar-chart-12">
           ${monthlyStats.map((st) => {
             const hT = st.target > 0 ? Math.max(6, Math.round((st.target / maxBarVal) * 100)) : 2;
             const hA = st.saved > 0 ? Math.max(6, Math.round((st.saved / maxBarVal) * 100)) : 2;
@@ -1177,6 +1399,7 @@
               </div>
             `;
           }).join('')}
+        </div>
         </div>
 
         <div class="month-strip" style="margin-top:16px">${monthPillsHtml}</div>
@@ -1220,14 +1443,16 @@
             <span class="metric-sub">Còn lại: ${fmtCompactVND(fm.monthRemaining)}</span>
           </div>
           <div class="metric-cell">
-            <span class="metric-label">Cộng dồn từ ngày trước</span>
-            <span class="metric-val ${fm.rolledOverFromPast > 0 ? 'clay' : ''}">${fmtVND(fm.rolledOverFromPast)}</span>
-            <span class="metric-sub">${fm.priorMonthsShortfall > 0 ? `Gồm ${fmtCompactVND(fm.priorMonthsShortfall)} tháng trước` : 'Phần chưa tích đủ'}</span>
+            <span class="metric-label">Cộng dồn từ trước</span>
+            <span class="metric-val ${fm.rolledOverFromPast > 0 ? 'clay' : fm.priorMonthsSurplus > 0 ? 'pine' : ''}">
+              ${fm.priorMonthsSurplus > 0 && fm.rolledOverFromPast === 0 ? `Dư +${fmtCompactVND(fm.priorMonthsSurplus)}` : fmtVND(fm.rolledOverFromPast)}
+            </span>
+            <span class="metric-sub">${fm.isFutureMonth ? 'Chưa đến kỳ tháng này' : fm.priorMonthsShortfall > 0 ? `Gồm ${fmtCompactVND(fm.priorMonthsShortfall)} tháng trước` : fm.priorMonthsSurplus > 0 ? 'Tích dư tháng trước bù sang' : 'Phần chưa tích đủ'}</span>
           </div>
           <div class="metric-cell">
-            <span class="metric-label">Cần tích ngày ${fm.clampedDay}/${selMonth}</span>
-            <span class="metric-val ${fm.remainingDueToday > 0 ? 'ochre' : 'pine'}">${fmtVND(fm.remainingDueToday)}</span>
-            <span class="metric-sub">Đã tích hôm nay: ${fmtCompactVND(fm.savedOnRef)}</span>
+            <span class="metric-label">${fm.isFutureMonth ? `Xem trước Tháng ${selMonth}` : `Cần tích ngày ${fm.clampedDay}/${selMonth}`}</span>
+            <span class="metric-val ${fm.isFutureMonth ? '' : fm.remainingDueToday > 0 ? 'ochre' : 'pine'}">${fm.isFutureMonth ? 'Chưa tới kỳ' : fmtVND(fm.remainingDueToday)}</span>
+            <span class="metric-sub">${fm.isFutureMonth ? `Định mức dự kiến ~${fmtCompactVND(fm.baseDaily)}/ngày` : `Đã tích hôm nay: ${fmtCompactVND(fm.savedOnRef)}`}</span>
           </div>
         </div>
 
@@ -1235,23 +1460,22 @@
           <div class="fund-due-panel" style="margin-bottom:18px">
             <div>
               <div style="font-weight:700;font-size:0.95rem">
-                Ngày ${String(fm.clampedDay).padStart(2, '0')}/${String(selMonth).padStart(2, '0')}/${y}:
-                ${fm.remainingDueToday > 0
-                  ? `cần tích <span class="num" style="color:var(--ochre)">${fmtVND(fm.remainingDueToday)}</span>`
-                  : `<span style="color:var(--pine)">đã hoàn thành định mức</span>`}
+                ${fm.isFutureMonth
+                  ? `Tháng ${selMonth}/${y} chưa đến kỳ tích lũy (đang xem ngày ${fmtDateShort(activeDate)})`
+                  : `Ngày ${String(fm.clampedDay).padStart(2, '0')}/${String(selMonth).padStart(2, '0')}/${y}: ${fm.remainingDueToday > 0 ? `cần tích <span class="num" style="color:var(--ochre)">${fmtVND(fm.remainingDueToday)}</span>` : `<span style="color:var(--pine)">đã hoàn thành định mức</span>`}`}
               </div>
               <div style="font-size:0.79rem;color:var(--ink-secondary);margin-top:2px">
-                Chọn bất kỳ ô ngày nào bên dưới để nhập hoặc chỉnh sửa số tiền thực tích.
+                Chọn bất kỳ ô ngày nào bên dưới để nhập trước hoặc chỉnh sửa số tiền thực tích.
               </div>
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap">
-              ${fm.remainingDueToday > 0 ? `
+              ${!fm.isFutureMonth && fm.remainingDueToday > 0 ? `
                 <button type="button" class="btn btn-pine btn-sm" data-action="fund-pay-refday" data-month="${selMonth}" data-day="${fm.clampedDay}" data-add="${fm.remainingDueToday}">
                   ${ICON.check} Tích đủ ${fmtVND(fm.remainingDueToday)}
                 </button>
               ` : ''}
               <button type="button" class="btn btn-outline btn-sm" data-action="fund-edit-day" data-month="${selMonth}" data-day="${fm.clampedDay}">
-                Sửa ngày ${fm.clampedDay}/${selMonth}
+                ${fm.isFutureMonth ? `Ghi nhận trước ngày 1/${selMonth}` : `Sửa ngày ${fm.clampedDay}/${selMonth}`}
               </button>
             </div>
           </div>
@@ -1284,6 +1508,7 @@
               </button>
             `;
           }).join('')}
+        </div>
         </div>
       </section>
 
@@ -1351,7 +1576,7 @@
     const yd = ensureYear(y);
     const sub = uiPrefs.workSubTab || 'tasks';
     const todayTasks = getTasksForDate(y, activeDate);
-    const activeStudyCount = yd.studies.filter((s) => !s.completed).length;
+    const activeStudyCount = getStudiesForYearView(y).filter((s) => !s.completed).length;
 
     return `
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
@@ -1481,7 +1706,7 @@
     const filter = uiPrefs.studyFilter || 'active';
     const defaultDeadline = addDays(activeDate, 7);
 
-    const enriched = yd.studies
+    const enriched = getStudiesForYearView(y)
       .map((s) => ({ item: s, st: evaluateRangeItemStatus(s, activeDate) }))
       .filter(({ item }) => (filter === 'active' ? !item.completed : filter === 'done' ? item.completed : true))
       .sort((a, b) => {
@@ -1549,6 +1774,7 @@
                       <div class="item-body">
                         <div class="item-title">${esc(item.title)}</div>
                         <div class="item-meta">
+                          ${item._ownerYear && item._ownerYear !== y ? `<span class="badge badge-accent">Chuyển tiếp từ năm ${item._ownerYear}</span>` : ''}
                           <span style="display:inline-flex;align-items:center;gap:4px">${ICON.calendar} ${fmtDate(item.startDate)} – ${fmtDate(item.deadlineDate)} (${origSpan} ngày)</span>
                           <span class="badge ${st.badgeClass}">${esc(st.badgeText)}</span>
                         </div>
@@ -1577,7 +1803,7 @@
     const filter = uiPrefs.bookFilter || 'active';
     const defaultBookEnd = addDays(activeDate, 4);
 
-    const allWithStatus = yd.books.map((b) => ({ item: b, st: evaluateRangeItemStatus(b, activeDate) }));
+    const allWithStatus = getBooksForYearView(y).map((b) => ({ item: b, st: evaluateRangeItemStatus(b, activeDate) }));
     const doneCount = allWithStatus.filter((x) => x.item.completed).length;
     const rolloverCount = allWithStatus.filter((x) => x.st.isRollover).length;
     const readingCount = allWithStatus.filter((x) => !x.item.completed).length;
@@ -1611,7 +1837,7 @@
         </div>
       </section>
 
-      <section class="metric-strip" style="grid-template-columns:repeat(4,minmax(0,1fr))">
+      <section class="metric-strip cols-4">
         <div class="metric-cell">
           <span class="metric-label">Đang đọc</span>
           <span class="metric-val">${readingCount} quyển</span>
@@ -1641,7 +1867,8 @@
             <div class="card-sub">Theo dõi nhịp độ đọc sách qua 12 tháng trong năm</div>
           </div>
         </div>
-        <div class="bar-chart-12" style="height:142px">
+        <div class="chart-scroll-x">
+          <div class="bar-chart-12" style="height:142px">
           ${booksPerMonth.map((cnt, idx) => {
             const h = cnt > 0 ? Math.max(12, Math.round((cnt / maxBooksM) * 100)) : 3;
             return `
@@ -1654,6 +1881,7 @@
               </div>
             `;
           }).join('')}
+        </div>
         </div>
       </section>
 
@@ -1719,6 +1947,7 @@
                       <div class="item-body">
                         <div class="item-title">${esc(item.title)} ${item.author ? `<span style="font-weight:400;color:var(--ink-muted)">— ${esc(item.author)}</span>` : ''}</div>
                         <div class="item-meta">
+                          ${item._ownerYear && item._ownerYear !== y ? `<span class="badge badge-accent">Chuyển tiếp từ năm ${item._ownerYear}</span>` : ''}
                           <span style="display:inline-flex;align-items:center;gap:4px">${ICON.calendar} ${fmtDate(item.startDate)} – ${fmtDate(item.deadlineDate)} (${plannedDays} ngày)</span>
                           <span class="badge ${st.badgeClass}">${esc(st.badgeText)}</span>
                         </div>
@@ -1819,7 +2048,7 @@
     const catEntries = Object.entries(catTotals).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
 
     return `
-      <section class="metric-strip" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+      <section class="metric-strip cols-3">
         <div class="metric-cell">
           <span class="metric-label">Tiến độ năm ${y}</span>
           <span class="metric-val">${doneGoals} / ${totalGoals}</span>
@@ -2049,15 +2278,15 @@
   }
 
   function openEditStudyModal(studyId) {
-    const yd = ensureYear(uiPrefs.selectedYear);
-    const s = yd.studies.find((x) => x.id === studyId);
-    if (!s) return;
+    const found = findItemAcrossYears('studies', studyId, uiPrefs.selectedYear);
+    if (!found) return;
+    const s = found.item;
     openModal(`
       <div class="modal-header">
         <h3>Chỉnh sửa mục tiêu Học vấn</h3>
         <button type="button" class="icon-circle-btn" data-action="close-modal">${ICON.close}</button>
       </div>
-      <form id="formEditStudy" data-id="${s.id}" class="form-grid">
+      <form id="formEditStudy" data-id="${s.id}" data-owner-year="${found.ownerYear}" class="form-grid">
         <div class="field full">
           <label>Nội dung học tập *</label>
           <input type="text" class="input" name="title" value="${esc(s.title)}" required />
@@ -2083,15 +2312,15 @@
   }
 
   function openEditBookModal(bookId) {
-    const yd = ensureYear(uiPrefs.selectedYear);
-    const b = yd.books.find((x) => x.id === bookId);
-    if (!b) return;
+    const found = findItemAcrossYears('books', bookId, uiPrefs.selectedYear);
+    if (!found) return;
+    const b = found.item;
     openModal(`
       <div class="modal-header">
         <h3>Chỉnh sửa kế hoạch Đọc sách</h3>
         <button type="button" class="icon-circle-btn" data-action="close-modal">${ICON.close}</button>
       </div>
-      <form id="formEditBook" data-id="${b.id}" class="form-grid">
+      <form id="formEditBook" data-id="${b.id}" data-owner-year="${found.ownerYear}" class="form-grid">
         <div class="field full">
           <label>Tên quyển sách *</label>
           <input type="text" class="input" name="title" value="${esc(b.title)}" required />
@@ -2419,7 +2648,7 @@
     document.getElementById('selectYearMobile').addEventListener('change', (e) => setSelectedYear(e.target.value));
     document.getElementById('btnPrevYear').addEventListener('click', () => setSelectedYear(Number(uiPrefs.selectedYear) - 1));
     document.getElementById('btnNextYear').addEventListener('click', () => setSelectedYear(Number(uiPrefs.selectedYear) + 1));
-    document.getElementById('btnJumpCurrentYear').addEventListener('click', () => setSelectedYear(defaultYear));
+    document.getElementById('btnJumpCurrentYear').addEventListener('click', () => setSelectedYear(getDefaultYear()));
 
     document.getElementById('btnGoCustomYear').addEventListener('click', () => {
       const val = Number(document.getElementById('inputCustomYear').value);
@@ -2433,7 +2662,14 @@
 
     document.getElementById('inputActiveDate').addEventListener('change', (e) => setActiveDate(e.target.value));
     document.getElementById('inputActiveDateMobile').addEventListener('change', (e) => setActiveDate(e.target.value));
-    document.getElementById('btnResetToday').addEventListener('click', () => setActiveDate(realToday));
+    document.getElementById('btnResetToday').addEventListener('click', () => setActiveDate(getTodayStr()));
+
+    // BUG-13: ESC closes open modal
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !document.getElementById('modalBackdrop').classList.contains('hidden')) {
+        closeModal();
+      }
+    });
 
     const toggleTheme = () => applyTheme(uiPrefs.theme === 'dark' ? 'light' : 'dark');
     document.getElementById('btnToggleTheme').addEventListener('click', toggleTheme);
@@ -2499,7 +2735,11 @@
         if (e.target.id === 'btnApplyAllMonths') {
           const val = parseMoneyInput(document.getElementById('inputMonthTarget')?.value);
           const yd = ensureYear(uiPrefs.selectedYear);
-          for (let m = 1; m <= 12; m++) yd.fund.months[String(m)].target = val;
+          const nowTs = Date.now();
+          for (let m = 1; m <= 12; m++) {
+            yd.fund.months[String(m)].target = val;
+            yd.fund.months[String(m)].targetUpdatedAt = nowTs;
+          }
           commitChange(`Đã áp dụng ${fmtVND(val)}/tháng cho cả 12 tháng`);
         } else if (e.target.id === 'btnManualCloudPull') {
           await syncFromCloudIfNewer(false);
@@ -2533,9 +2773,10 @@
         if (inp) inp.value = Number(btn.dataset.val).toLocaleString('vi-VN');
       } else if (act === 'fund-pay-full-today') {
         const { m, d } = parseYMD(activeDate);
-        const fm = computeFundMonthMetrics(y, m, d);
+        const fm = computeFundMonthMetrics(y, m, d, activeDate);
         const cur = Number(yd.fund.months[String(m)].days[String(d)] || 0);
         yd.fund.months[String(m)].days[String(d)] = cur + fm.remainingDueToday;
+        yd.fund.months[String(m)].dayUpdatedAt[String(d)] = Date.now();
         commitChange(`Đã tích đủ ${fmtVND(fm.remainingDueToday)} cho ngày ${fmtDateShort(activeDate)}`);
       } else if (act === 'fund-pay-refday') {
         const m = Number(btn.dataset.month);
@@ -2543,6 +2784,7 @@
         const add = Number(btn.dataset.add || 0);
         const cur = Number(yd.fund.months[String(m)].days[String(d)] || 0);
         yd.fund.months[String(m)].days[String(d)] = cur + add;
+        yd.fund.months[String(m)].dayUpdatedAt[String(d)] = Date.now();
         commitChange(`Đã tích ${fmtVND(add)} cho ngày ${d}/${m}/${y}`);
       } else if (act === 'fund-edit-day') openFundDayModal(Number(btn.dataset.month), Number(btn.dataset.day));
       else if (act === 'fill-day-amt') {
@@ -2558,31 +2800,70 @@
         if (task) {
           task.completed = !task.completed;
           task.completedAt = task.completed ? activeDate : null;
+          task.updatedAt = Date.now();
           commitChange(task.completed ? 'Đã hoàn thành công việc' : 'Đã mở lại công việc');
         }
       } else if (act === 'edit-task') openEditTaskModal(btn.dataset.id);
-      else if (act === 'delete-task') { yd.dailyTasks = yd.dailyTasks.filter((t) => t.id !== btn.dataset.id); commitChange('Đã xóa công việc'); }
-      else if (act === 'set-study-filter') { uiPrefs.studyFilter = btn.dataset.filter; saveUiPrefs(); renderAll(); }
+      else if (act === 'delete-task') {
+        const removed = yd.dailyTasks.find((t) => t.id === btn.dataset.id);
+        if (removed) {
+          yd.dailyTasks = yd.dailyTasks.filter((t) => t.id !== btn.dataset.id);
+          appState.deletedIds[removed.id] = Date.now();
+          commitChange();
+          showToast(`Đã xóa "${removed.title}"`, 'info', () => {
+            delete appState.deletedIds[removed.id];
+            removed.updatedAt = Date.now();
+            ensureYear(y).dailyTasks.push(removed);
+            commitChange('Đã khôi phục công việc');
+          });
+        }
+      } else if (act === 'set-study-filter') { uiPrefs.studyFilter = btn.dataset.filter; saveUiPrefs(); renderAll(); }
       else if (act === 'toggle-study') {
-        const st = yd.studies.find((s) => s.id === btn.dataset.id);
-        if (st) {
-          st.completed = !st.completed;
-          st.completedAt = st.completed ? activeDate : null;
-          commitChange(st.completed ? 'Đã hoàn thành mục tiêu học vấn' : 'Đã mở lại mục học vấn');
+        const found = findItemAcrossYears('studies', btn.dataset.id, y);
+        if (found) {
+          found.item.completed = !found.item.completed;
+          found.item.completedAt = found.item.completed ? activeDate : null;
+          found.item.updatedAt = Date.now();
+          commitChange(found.item.completed ? 'Đã hoàn thành mục tiêu học vấn' : 'Đã mở lại mục học vấn');
         }
       } else if (act === 'edit-study') openEditStudyModal(btn.dataset.id);
-      else if (act === 'delete-study') { yd.studies = yd.studies.filter((s) => s.id !== btn.dataset.id); commitChange('Đã xóa mục học vấn'); }
-      else if (act === 'set-book-filter') { uiPrefs.bookFilter = btn.dataset.filter; saveUiPrefs(); renderAll(); }
+      else if (act === 'delete-study') {
+        const found = findItemAcrossYears('studies', btn.dataset.id, y);
+        if (found) {
+          found.yd.studies = found.yd.studies.filter((s) => s.id !== btn.dataset.id);
+          appState.deletedIds[found.item.id] = Date.now();
+          commitChange();
+          showToast(`Đã xóa "${found.item.title}"`, 'info', () => {
+            delete appState.deletedIds[found.item.id];
+            found.item.updatedAt = Date.now();
+            ensureYear(found.ownerYear).studies.push(found.item);
+            commitChange('Đã khôi phục mục học vấn');
+          });
+        }
+      } else if (act === 'set-book-filter') { uiPrefs.bookFilter = btn.dataset.filter; saveUiPrefs(); renderAll(); }
       else if (act === 'toggle-book') {
-        const bk = yd.books.find((b) => b.id === btn.dataset.id);
-        if (bk) {
-          bk.completed = !bk.completed;
-          bk.completedAt = bk.completed ? activeDate : null;
-          commitChange(bk.completed ? `Đã đọc xong "${bk.title}"` : 'Đã chuyển về đang đọc');
+        const found = findItemAcrossYears('books', btn.dataset.id, y);
+        if (found) {
+          found.item.completed = !found.item.completed;
+          found.item.completedAt = found.item.completed ? activeDate : null;
+          found.item.updatedAt = Date.now();
+          commitChange(found.item.completed ? `Đã đọc xong "${found.item.title}"` : 'Đã chuyển về đang đọc');
         }
       } else if (act === 'edit-book') openEditBookModal(btn.dataset.id);
-      else if (act === 'delete-book') { yd.books = yd.books.filter((b) => b.id !== btn.dataset.id); commitChange('Đã xóa sách'); }
-      else if (act === 'set-other-filter') { uiPrefs.otherFilter = btn.dataset.filter; saveUiPrefs(); renderAll(); }
+      else if (act === 'delete-book') {
+        const found = findItemAcrossYears('books', btn.dataset.id, y);
+        if (found) {
+          found.yd.books = found.yd.books.filter((b) => b.id !== btn.dataset.id);
+          appState.deletedIds[found.item.id] = Date.now();
+          commitChange();
+          showToast(`Đã xóa "${found.item.title}"`, 'info', () => {
+            delete appState.deletedIds[found.item.id];
+            found.item.updatedAt = Date.now();
+            ensureYear(found.ownerYear).books.push(found.item);
+            commitChange('Đã khôi phục sách');
+          });
+        }
+      } else if (act === 'set-other-filter') { uiPrefs.otherFilter = btn.dataset.filter; saveUiPrefs(); renderAll(); }
       else if (act === 'open-other-goal-modal') openOtherGoalModal(null);
       else if (act === 'edit-other-goal') openOtherGoalModal(btn.dataset.id);
       else if (act === 'toggle-other-goal') {
@@ -2590,9 +2871,23 @@
         if (g) {
           g.completed = !g.completed;
           g.completedAt = g.completed ? activeDate : null;
+          g.updatedAt = Date.now();
           commitChange(g.completed ? `Đã hoàn thành "${g.title}"` : 'Đã mở lại mục tiêu');
         }
-      } else if (act === 'delete-other-goal') { yd.otherGoals = yd.otherGoals.filter((x) => x.id !== btn.dataset.id); commitChange('Đã xóa mục tiêu'); }
+      } else if (act === 'delete-other-goal') {
+        const removed = yd.otherGoals.find((x) => x.id === btn.dataset.id);
+        if (removed) {
+          yd.otherGoals = yd.otherGoals.filter((x) => x.id !== btn.dataset.id);
+          appState.deletedIds[removed.id] = Date.now();
+          commitChange();
+          showToast(`Đã xóa "${removed.title}"`, 'info', () => {
+            delete appState.deletedIds[removed.id];
+            removed.updatedAt = Date.now();
+            ensureYear(y).otherGoals.push(removed);
+            commitChange('Đã khôi phục mục tiêu');
+          });
+        }
+      }
     });
 
     document.addEventListener('submit', async (e) => {
@@ -2601,16 +2896,18 @@
       const y = Number(uiPrefs.selectedYear);
       const yd = ensureYear(y);
 
+      const nowTs = Date.now();
       if (form.id === 'formQuickTask') {
-        const title = form.elements.title.value.trim();
+        const title = requireTitle(form.elements.title.value);
         if (!title) return;
-        yd.dailyTasks.push({ id: uid(), title, date: activeDate, timeSlot: '', priority: 'medium', note: '', autoRollover: true, completed: false, completedAt: null });
+        yd.dailyTasks.push({ id: uid(), title, date: activeDate, timeSlot: '', priority: 'medium', note: '', autoRollover: true, completed: false, completedAt: null, updatedAt: nowTs });
         form.reset();
         commitChange('Đã thêm công việc');
       } else if (form.id === 'formMonthTarget') {
         const val = parseMoneyInput(document.getElementById('inputMonthTarget').value);
         const selM = Number(uiPrefs.fundMonth || 1);
         yd.fund.months[String(selM)].target = val;
+        yd.fund.months[String(selM)].targetUpdatedAt = nowTs;
         commitChange(`Đã lưu hạn mức Tháng ${selM}/${y}`);
       } else if (form.id === 'formSaveFundDay') {
         const m = Number(form.dataset.month);
@@ -2618,76 +2915,105 @@
         const val = parseMoneyInput(document.getElementById('inputFundDayVal').value);
         if (val > 0) yd.fund.months[String(m)].days[String(d)] = val;
         else delete yd.fund.months[String(m)].days[String(d)];
+        yd.fund.months[String(m)].dayUpdatedAt[String(d)] = nowTs;
         closeModal();
         commitChange(`Đã cập nhật ngày ${d}/${m}/${y}`);
       } else if (form.id === 'formAddTask') {
         const fd = new FormData(form);
+        const title = requireTitle(fd.get('title'));
+        if (!title) return;
         const taskDate = fd.get('date') || activeDate;
         ensureYear(parseYMD(taskDate).y).dailyTasks.push({
-          id: uid(), title: String(fd.get('title') || '').trim(), date: taskDate,
+          id: uid(), title, date: taskDate,
           timeSlot: String(fd.get('timeSlot') || '').trim(), priority: fd.get('priority') || 'medium',
           note: String(fd.get('note') || '').trim(), autoRollover: form.elements.autoRollover.checked,
-          completed: false, completedAt: null
+          completed: false, completedAt: null, updatedAt: nowTs
         });
         commitChange('Đã thêm vào lịch');
       } else if (form.id === 'formAddStudy') {
         const fd = new FormData(form);
+        const title = requireTitle(fd.get('title'));
+        if (!title) return;
         if (fd.get('deadlineDate') < fd.get('startDate')) { showToast('Hạn hoàn thành phải lớn hơn hoặc bằng ngày bắt đầu', 'warn'); return; }
         yd.studies.push({
-          id: uid(), title: String(fd.get('title') || '').trim(),
+          id: uid(), title,
           startDate: fd.get('startDate'), deadlineDate: fd.get('deadlineDate'),
-          note: String(fd.get('note') || '').trim(), completed: false, completedAt: null
+          note: String(fd.get('note') || '').trim(), completed: false, completedAt: null, updatedAt: nowTs
         });
         commitChange('Đã thêm mục tiêu học vấn');
       } else if (form.id === 'formAddBook') {
         const fd = new FormData(form);
+        const title = requireTitle(fd.get('title'));
+        if (!title) return;
         if (fd.get('deadlineDate') < fd.get('startDate')) { showToast('Ngày kết thúc phải lớn hơn hoặc bằng ngày bắt đầu', 'warn'); return; }
         yd.books.push({
-          id: uid(), title: String(fd.get('title') || '').trim(), author: String(fd.get('author') || '').trim(),
+          id: uid(), title, author: String(fd.get('author') || '').trim(),
           startDate: fd.get('startDate'), deadlineDate: fd.get('deadlineDate'),
-          note: String(fd.get('note') || '').trim(), completed: false, completedAt: null
+          note: String(fd.get('note') || '').trim(), completed: false, completedAt: null, updatedAt: nowTs
         });
         commitChange('Đã thêm sách vào kế hoạch');
       } else if (form.id === 'formEditTask') {
         const fd = new FormData(form);
-        const t = yd.dailyTasks.find((x) => x.id === form.dataset.id);
-        if (t) {
-          t.title = String(fd.get('title') || '').trim();
-          t.date = fd.get('date') || t.date;
+        const title = requireTitle(fd.get('title'));
+        if (!title) return;
+        const idx = yd.dailyTasks.findIndex((x) => x.id === form.dataset.id);
+        if (idx >= 0) {
+          const t = yd.dailyTasks[idx];
+          const newDate = fd.get('date') || t.date;
+          const newYear = parseYMD(newDate).y;
+          t.title = title;
+          t.date = newDate;
           t.timeSlot = String(fd.get('timeSlot') || '').trim();
           t.priority = fd.get('priority') || 'medium';
           t.note = String(fd.get('note') || '').trim();
           t.autoRollover = form.elements.autoRollover.checked;
-          closeModal();
-          commitChange('Đã lưu công việc');
+          t.updatedAt = nowTs;
+          // BUG-03 FIX: Move task into target year's array when date crosses year boundary!
+          if (newYear !== y) {
+            yd.dailyTasks.splice(idx, 1);
+            ensureYear(newYear).dailyTasks.push(t);
+            closeModal();
+            commitChange(`Đã cập nhật và chuyển công việc sang năm ${newYear}`);
+          } else {
+            closeModal();
+            commitChange('Đã lưu công việc');
+          }
         }
       } else if (form.id === 'formEditStudy') {
         const fd = new FormData(form);
-        const s = yd.studies.find((x) => x.id === form.dataset.id);
-        if (s) {
+        const title = requireTitle(fd.get('title'));
+        if (!title) return;
+        const found = findItemAcrossYears('studies', form.dataset.id, form.dataset.ownerYear || y);
+        if (found) {
           if (fd.get('deadlineDate') < fd.get('startDate')) { showToast('Hạn hoàn thành phải >= ngày bắt đầu', 'warn'); return; }
-          s.title = String(fd.get('title') || '').trim();
-          s.startDate = fd.get('startDate');
-          s.deadlineDate = fd.get('deadlineDate');
-          s.note = String(fd.get('note') || '').trim();
+          found.item.title = title;
+          found.item.startDate = fd.get('startDate');
+          found.item.deadlineDate = fd.get('deadlineDate');
+          found.item.note = String(fd.get('note') || '').trim();
+          found.item.updatedAt = nowTs;
           closeModal();
           commitChange('Đã lưu mục tiêu học vấn');
         }
       } else if (form.id === 'formEditBook') {
         const fd = new FormData(form);
-        const b = yd.books.find((x) => x.id === form.dataset.id);
-        if (b) {
+        const title = requireTitle(fd.get('title'));
+        if (!title) return;
+        const found = findItemAcrossYears('books', form.dataset.id, form.dataset.ownerYear || y);
+        if (found) {
           if (fd.get('deadlineDate') < fd.get('startDate')) { showToast('Ngày kết thúc phải >= ngày bắt đầu', 'warn'); return; }
-          b.title = String(fd.get('title') || '').trim();
-          b.author = String(fd.get('author') || '').trim();
-          b.startDate = fd.get('startDate');
-          b.deadlineDate = fd.get('deadlineDate');
-          b.note = String(fd.get('note') || '').trim();
+          found.item.title = title;
+          found.item.author = String(fd.get('author') || '').trim();
+          found.item.startDate = fd.get('startDate');
+          found.item.deadlineDate = fd.get('deadlineDate');
+          found.item.note = String(fd.get('note') || '').trim();
+          found.item.updatedAt = nowTs;
           closeModal();
           commitChange('Đã lưu kế hoạch đọc sách');
         }
       } else if (form.id === 'formSaveOtherGoal') {
         const fd = new FormData(form);
+        const title = requireTitle(fd.get('title'));
+        if (!title) return;
         const existingId = form.dataset.id;
         const rawLines = String(fd.get('subtasksRaw') || '').split('\n').map((l) => l.trim()).filter(Boolean);
         const prevGoal = existingId ? yd.otherGoals.find((g) => g.id === existingId) : null;
@@ -2696,7 +3022,7 @@
 
         const payload = {
           id: existingId || uid(),
-          title: String(fd.get('title') || '').trim(),
+          title,
           investmentCost: parseMoneyInput(fd.get('investmentCost')),
           preparedAmount: parseMoneyInput(fd.get('preparedAmount')),
           deadlineDate: fd.get('deadlineDate'),
@@ -2705,7 +3031,8 @@
           description: String(fd.get('description') || '').trim(),
           subtasks,
           completed: prevGoal ? prevGoal.completed : false,
-          completedAt: prevGoal ? prevGoal.completedAt : null
+          completedAt: prevGoal ? prevGoal.completedAt : null,
+          updatedAt: nowTs
         };
 
         if (existingId && prevGoal) Object.assign(prevGoal, payload);
@@ -2784,8 +3111,9 @@
     const pairedFromQr = checkUrlPairingHash();
 
     ensureYear(uiPrefs.selectedYear);
+    const todayNow = getTodayStr();
     if (parseYMD(activeDate).y !== Number(uiPrefs.selectedYear)) {
-      activeDate = Number(uiPrefs.selectedYear) === realYear ? realToday : `${uiPrefs.selectedYear}-01-01`;
+      activeDate = Number(uiPrefs.selectedYear) === parseYMD(todayNow).y ? todayNow : `${uiPrefs.selectedYear}-01-01`;
     }
 
     populateYearSelectors();
@@ -2798,13 +3126,33 @@
 
     renderAll();
 
+    // BUG-15: Auto-refresh once when a new Service Worker takes control on mobile PWA
     if ('serviceWorker' in navigator) {
       if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') {
         navigator.serviceWorker.getRegistrations().then((regs) => regs.forEach((r) => r.unregister())).catch(() => {});
       } else {
-        navigator.serviceWorker.register('./sw.js?v=6').catch(() => {});
+        let refreshing = false;
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+          if (refreshing) return;
+          refreshing = true;
+          window.location.reload();
+        });
+        navigator.serviceWorker.register('./sw.js?v=7').catch(() => {});
       }
     }
+
+    // BUG-06: Live midnight rollover watcher (auto-advances "Today" past 00:00)
+    setInterval(() => {
+      const currentDay = getTodayStr();
+      if (currentDay !== lastKnownToday) {
+        const wasOnPreviousToday = activeDate === lastKnownToday;
+        lastKnownToday = currentDay;
+        if (wasOnPreviousToday) {
+          setActiveDate(currentDay);
+          showToast(`Chào ngày mới ${fmtDate(currentDay)} — Đã cập nhật mục cộng dồn`);
+        }
+      }
+    }, 30000);
 
     try {
       const infoRes = await fetch('/api/info', { cache: 'no-store' });

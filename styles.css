@@ -1862,3 +1862,64 @@ html[data-theme="dark"] body.has-backdrop::before {
     width: 7px;
   }
 }
+
+/* ==========================================================================
+   V7 RESPONSIVE & TOAST UNDO FIXES (BUG-07, BUG-12)
+   ========================================================================== */
+.metric-strip.cols-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.metric-strip.cols-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.toast {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.toast-undo-btn {
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.2);
+  color: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.toast-undo-btn:hover {
+  background: rgba(255, 255, 255, 0.32);
+}
+
+.chart-scroll-x {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+@media (max-width: 960px) {
+  .metric-strip.cols-3,
+  .metric-strip.cols-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .metric-strip.cols-3 .metric-cell:last-child {
+    grid-column: 1 / -1;
+    border-right: none;
+    border-bottom: none;
+  }
+}
+
+@media (max-width: 560px) {
+  .bar-chart-12 {
+    min-width: 340px;
+  }
+
+  .bar-top-val {
+    display: none;
+  }
+}

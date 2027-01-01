@@ -1,18 +1,18 @@
-const CACHE_NAME = 'goalos-2027-v6';
+const CACHE_NAME = 'goalos-2027-v7';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=6',
-  './qrcode.js?v=6',
-  './app.js?v=6',
-  './icon.svg?v=6',
-  './icon-192.png?v=6',
+  './styles.css?v=7',
+  './qrcode.js?v=7',
+  './app.js?v=7',
+  './icon.svg?v=7',
+  './icon-192.png?v=7',
   './icon-512.png',
-  './apple-touch-icon.png?v=6',
+  './apple-touch-icon.png?v=7',
   './assets/cover-dashboard.jpg',
   './assets/cover-books.jpg',
   './assets/cover-wealth.jpg',
-  './manifest.webmanifest?v=6'
+  './manifest.webmanifest?v=7'
 ];
 
 self.addEventListener('install', (event) => {
@@ -31,7 +31,6 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
-  // Always hit live network on localhost so local updates appear immediately without stale SW cache
   if (
     event.request.method !== 'GET' ||
     url.hostname === 'localhost' ||
