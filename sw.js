@@ -1,18 +1,18 @@
-const CACHE_NAME = 'goalos-2027-v7';
+const CACHE_NAME = 'goalos-2027-v8';
 const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=7',
-  './qrcode.js?v=7',
-  './app.js?v=7',
-  './icon.svg?v=7',
-  './icon-192.png?v=7',
+  './styles.css?v=8',
+  './qrcode.js?v=8',
+  './app.js?v=8',
+  './icon.svg?v=8',
+  './icon-192.png?v=8',
   './icon-512.png',
-  './apple-touch-icon.png?v=7',
+  './apple-touch-icon.png?v=8',
   './assets/cover-dashboard.jpg',
   './assets/cover-books.jpg',
   './assets/cover-wealth.jpg',
-  './manifest.webmanifest?v=7'
+  './manifest.webmanifest?v=8'
 ];
 
 self.addEventListener('install', (event) => {

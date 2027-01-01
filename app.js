@@ -3137,7 +3137,7 @@
           refreshing = true;
           window.location.reload();
         });
-        navigator.serviceWorker.register('./sw.js?v=7').catch(() => {});
+        navigator.serviceWorker.register('./sw.js?v=8').catch(() => {});
       }
     }
 

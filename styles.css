@@ -1403,23 +1403,38 @@ html[data-theme="dark"] .topbar {
     display: inline-flex;
   }
 
+  .topbar {
+    padding: calc(env(safe-area-inset-top, 0px) + 14px) 14px 12px;
+    padding-left: max(14px, env(safe-area-inset-left, 0px));
+    padding-right: max(14px, env(safe-area-inset-right, 0px));
+    gap: 8px;
+  }
+
   .mobile-select,
   .mobile-date {
     background: var(--bg-surface);
     border: 1px solid var(--border-hairline);
     border-radius: var(--radius-sm);
-    padding: 6px 8px;
-    font-size: 0.8rem;
+    padding: 7px 9px;
+    min-height: 38px;
+    font-size: 0.82rem;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
   }
 
-  .mobile-date {
-    max-width: 128px;
+  .status-pill,
+  .btn-install-top,
+  .icon-circle-btn {
+    min-height: 38px;
   }
 
-  .topbar {
-    padding: 10px 14px;
+  .icon-circle-btn {
+    width: 38px;
+    height: 38px;
+  }
+
+  .mobile-date {
+    max-width: 132px;
   }
 
   .content-scroll {
@@ -1911,6 +1926,12 @@ html[data-theme="dark"] body.has-backdrop::before {
     grid-column: 1 / -1;
     border-right: none;
     border-bottom: none;
+  }
+}
+
+@media (display-mode: standalone) and (max-width: 960px) {
+  .topbar {
+    padding-top: max(calc(env(safe-area-inset-top, 0px) + 14px), 28px);
   }
 }
 
