@@ -1,4 +1,4 @@
-const CACHE_NAME = 'goalos-2027-v3';
+const CACHE_NAME = 'goalos-2027-v4';
 const ASSETS = [
   './',
   './index.html',
@@ -6,6 +6,9 @@ const ASSETS = [
   './qrcode.js',
   './app.js',
   './icon.svg',
+  './icon-192.png',
+  './icon-512.png',
+  './apple-touch-icon.png',
   './manifest.webmanifest'
 ];
 
@@ -25,7 +28,6 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
-  // Never cache API or Cloud DB requests
   if (
     event.request.method !== 'GET' ||
     url.pathname.startsWith('/api/') ||
@@ -36,8 +38,6 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first with offline cache fallback so updates load immediately when online
-  // and the PWA still launches 100% offline on phone (4G/no-PC) when offline!
   event.respondWith(
     fetch(event.request)
       .then((res) => {

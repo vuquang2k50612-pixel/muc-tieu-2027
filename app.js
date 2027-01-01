@@ -628,19 +628,41 @@
     txtSide.textContent = labelSide;
   }
 
-  // ---------- QR PAIRING HASH HANDLER ----------
+  // ---------- QR PAIRING HASH / QUERY HANDLER ----------
+  function isStandaloneApp() {
+    return (
+      window.matchMedia('(display-mode: standalone)').matches ||
+      window.navigator.standalone === true
+    );
+  }
+
+  function detectMobilePlatform() {
+    const ua = navigator.userAgent || '';
+    const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const isAndroid = /Android/i.test(ua);
+    const isInAppWebView = /Zalo|FBAN|FBAV|Instagram|Line\/|TikTok|BytedanceWebview|MicroMessenger|; wv\)/i.test(ua);
+    const isCriOS = /CriOS/i.test(ua);
+    return { isIOS, isAndroid, isMobile: isIOS || isAndroid, isInAppWebView, isCriOS };
+  }
+
   function checkUrlPairingHash() {
     const hash = window.location.hash || '';
-    if (!hash.startsWith('#pair=')) return false;
+    const params = new URLSearchParams(window.location.search || '');
+    let b64 = '';
+    if (hash.startsWith('#pair=')) {
+      b64 = hash.slice(6);
+    } else if (params.get('pair')) {
+      b64 = params.get('pair');
+    }
+    if (!b64) return false;
     try {
-      const b64 = hash.slice(6);
       const jsonStr = decodeURIComponent(escape(atob(b64)));
       const cfg = JSON.parse(jsonStr);
       if (cfg && (cfg.firebaseUrl || cfg.supabaseUrl)) {
         cloudConfig = { ...cloudConfig, ...cfg, enabled: true };
         saveCloudConfig();
-        history.replaceState(null, '', window.location.pathname + window.location.search);
-        showToast('🎉 Đã tự động nhận cấu hình Cloud từ mã QR! Đang tải dữ liệu...', 'success');
+        history.replaceState(null, '', window.location.pathname);
+        showToast('🎉 Đã tự động nhận cấu hình Cloud! Đang tải dữ liệu...', 'success');
         return true;
       }
     } catch (err) {
@@ -649,10 +671,7 @@
     return false;
   }
 
-  function buildPairingUrl() {
-    const baseUrl = (cloudConfig.mobileWebUrl || '').trim() || serverInfo.lanUrl || window.location.origin;
-    const cleanBase = baseUrl.replace(/#.*$/, '');
-    if (!cloudConfig.enabled) return cleanBase;
+  function buildPairingPayloadB64() {
     const payload = {
       provider: cloudConfig.provider,
       firebaseUrl: cloudConfig.firebaseUrl,
@@ -662,8 +681,15 @@
       syncId: cloudConfig.syncId,
       mobileWebUrl: cloudConfig.mobileWebUrl
     };
-    const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
-    return `${cleanBase}#pair=${b64}`;
+    return btoa(unescape(encodeURIComponent(JSON.stringify(payload))));
+  }
+
+  function buildPairingUrl(useQueryParam = false) {
+    const baseUrl = (cloudConfig.mobileWebUrl || '').trim() || serverInfo.lanUrl || window.location.origin + window.location.pathname;
+    const cleanBase = baseUrl.replace(/[?#].*$/, '');
+    if (!cloudConfig.enabled) return cleanBase;
+    const b64 = buildPairingPayloadB64();
+    return useQueryParam ? `${cleanBase}?pair=${encodeURIComponent(b64)}` : `${cleanBase}#pair=${b64}`;
   }
 
   // ---------- TOAST & MODAL HELPERS ----------
@@ -851,7 +877,28 @@
     const totalInvestNeeded = yd.otherGoals.reduce((acc, g) => acc + Number(g.investmentCost || 0), 0);
     const totalInvestPrepared = yd.otherGoals.reduce((acc, g) => acc + Number(g.preparedAmount || 0), 0);
 
+    const plat = detectMobilePlatform();
+    const showMobileInstallBanner = plat.isMobile && !isStandaloneApp();
+
     return `
+      ${showMobileInstallBanner ? `
+        <section class="card" style="border:2px solid var(--primary);background:linear-gradient(135deg, rgba(79,70,229,0.28), rgba(16,185,129,0.2))">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
+            <div>
+              <div style="font-weight:800;font-size:1.02rem">📲 Cài đặt thành App trên Màn hình chính Điện thoại</div>
+              <div style="font-size:0.81rem;color:var(--text-muted);margin-top:2px">
+                ${plat.isInAppWebView
+                  ? '⚠️ Bạn đang mở trong trình duyệt phụ (Zalo/QR). Bấm nút bên cạnh để mở bằng Safari/Chrome và cài thành App!'
+                  : 'Mở full màn hình như ứng dụng thật, có icon riêng ngoài màn hình chính và chạy mượt cả khi mất mạng.'}
+              </div>
+            </div>
+            <button type="button" class="btn btn-primary" data-action="create-shortcut">
+              📲 Cài thành App ngay
+            </button>
+          </div>
+        </section>
+      ` : ''}
+
       <section class="hero-banner">
         <div>
           <div class="hero-title">🎯 Bảng Điều Khiển Năm ${y} — ${esc(fmtDateHuman(activeDate))}</div>
@@ -2156,16 +2203,76 @@
     else if (tab === 'other') container.innerHTML = renderOtherGoalsView();
   }
 
-  // ---------- DESKTOP SHORTCUT & JSON EXPORT ----------
+  function openMobileInstallGuideModal() {
+    const plat = detectMobilePlatform();
+    const pairLink = buildPairingUrl(false);
+    const pairQueryLink = buildPairingUrl(true);
+    const noProto = pairQueryLink.replace(/^https?:\/\//, '');
+    const chromeIntentUrl = `intent://${noProto}#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=${encodeURIComponent(pairQueryLink)};end`;
+
+    openModal(`
+      <div class="modal-header">
+        <h3>📲 Cài Đặt Thành App Trên Điện Thoại</h3>
+        <button type="button" class="icon-btn" data-action="close-modal">✕</button>
+      </div>
+
+      ${plat.isInAppWebView ? `
+        <div class="guide-steps" style="border-color:var(--warning);margin-bottom:14px">
+          <div><strong style="color:var(--warning)">⚠️ Phát hiện bạn vừa quét QR bằng Zalo / Trình duyệt phụ!</strong></div>
+          <div>Trình duyệt bên trong Zalo / máy quét QR không cho phép cài App ra màn hình chính. Bạn chỉ cần làm 1 bước sau:</div>
+          ${plat.isAndroid ? `
+            <div style="margin-top:8px">
+              <a href="${esc(chromeIntentUrl)}" class="btn btn-primary" style="width:100%;text-decoration:none">
+                🚀 Bấm vào đây để nhảy sang Google Chrome & Cài App
+              </a>
+            </div>
+          ` : ''}
+          <div style="margin-top:6px">
+            <button type="button" class="btn btn-success" style="width:100%" data-action="copy-text" data-text="${esc(pairLink)}">
+              📋 Sao chép Link (đã kèm khóa Cloud) để dán vào ${plat.isIOS ? 'Safari' : 'Chrome'}
+            </button>
+          </div>
+          <div style="font-size:0.77rem;margin-top:4px">Hoặc bấm dấu <strong>⋯ / ⋮</strong> ở góc trên bên phải màn hình → chọn <strong>"Mở bằng trình duyệt / Mở trong Safari / Chrome"</strong>.</div>
+        </div>
+      ` : ''}
+
+      ${plat.isIOS ? `
+        <div class="guide-steps" style="margin-bottom:14px">
+          <div><strong>🍎 Cách đưa ra Màn hình chính iPhone / iPad (thành App độc lập full màn hình):</strong></div>
+          <div>*(Lưu ý của Apple: iPhone bắt buộc bạn bấm 2 chạm trong trình duyệt **Safari**, không cho phép web tự cài ngầm)*</div>
+          <div>1️⃣ Đảm bảo bạn đang mở trang này bằng <strong>Safari</strong> ${plat.isCriOS ? '(hiện bạn đang dùng Chrome trên iPhone — hãy bấm nút Chia sẻ ⬆️ ở góc trên bên phải thanh địa chỉ)' : '(bấm nút <strong>Chia sẻ ⬆️</strong> hình vuông có mũi tên hướng lên ở thanh công cụ dưới cùng)'}.</div>
+          <div>2️⃣ Kéo menu xuống dưới một chút, bấm vào dòng <strong>"Thêm vào MH chính" (Add to Home Screen ➕)</strong>.</div>
+          <div>3️⃣ Bấm chữ <strong>"Thêm" (Add)</strong> ở góc trên phải → Xong! Thoát ra màn hình chính điện thoại sẽ thấy App <strong>Mục Tiêu 2027</strong> mở full màn hình như App tải từ App Store!</div>
+          <div style="margin-top:6px">
+            <button type="button" class="btn btn-outline btn-sm" data-action="copy-text" data-text="${esc(pairLink)}">📋 Copy link ghép đôi (nếu cần dán sang Safari)</button>
+          </div>
+        </div>
+      ` : `
+        <div class="guide-steps">
+          <div><strong>🤖 Cách cài thành App trên Android (Chrome / Samsung / Edge):</strong></div>
+          <div>1️⃣ Bấm vào dấu <strong>3 chấm dọc (⋮)</strong> ở góc trên cùng bên phải trình duyệt Chrome.</div>
+          <div>2️⃣ Chọn <strong>"Cài đặt ứng dụng" (Install app)</strong> hoặc <strong>"Thêm vào màn hình chính"</strong> → Bấm <strong>"Cài đặt"</strong>.</div>
+          <div>3️⃣ Điện thoại sẽ tự đóng gói thành App độc lập ngoài Màn hình chính & Ngăn ứng dụng!</div>
+        </div>
+      `}
+    `);
+  }
+
+  // ---------- DESKTOP SHORTCUT & MOBILE PWA INSTALL ----------
   async function handleCreateDesktopShortcut() {
     if (deferredInstallPrompt) {
       deferredInstallPrompt.prompt();
+      const choice = await deferredInstallPrompt.userChoice.catch(() => null);
       deferredInstallPrompt = null;
-      document.getElementById('btnInstallPwa').classList.add('hidden');
+      if (choice && choice.outcome === 'accepted') {
+        document.getElementById('btnInstallPwa')?.classList.add('hidden');
+        showToast('🎉 Đang cài đặt App ra màn hình chính điện thoại!', 'success');
+      }
       return;
     }
-    if (!serverInfo.available) {
-      showToast('Trên điện thoại: Hãy bấm Chia sẻ / Menu trình duyệt → "Thêm vào Màn hình chính"!', 'info');
+    const plat = detectMobilePlatform();
+    if (plat.isMobile || !serverInfo.available) {
+      openMobileInstallGuideModal();
       return;
     }
     try {
@@ -2666,6 +2773,13 @@
 
     populateYearSelectors();
     bindEvents();
+
+    // Always show "📲 Cài App" button on mobile until installed in standalone mode
+    const plat = detectMobilePlatform();
+    if (plat.isMobile && !isStandaloneApp()) {
+      document.getElementById('btnInstallPwa')?.classList.remove('hidden');
+    }
+
     renderAll();
 
     // Register Service Worker for offline PWA support on Phone & Desktop
